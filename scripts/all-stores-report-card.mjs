@@ -1,19 +1,17 @@
 #!/usr/bin/env node
 /**
- * 全12店舗 日報（Slack 自動配信・TK-255）— 日次画像＋月次累計画像の生成と投稿（2026-11-11）
+ * 全店舗 日報（Slack 自動配信・TK-255）— 日次＋月次累計の文章を作って投稿（2026-11-11／2026-11-30 画像から文章に変更）
  *
- *   データ: Edge Function daily-report-card の action=all_stores（RPC all_stores_report_vm＝店舗別日報と同じ daily_report_card_vm を12店分）
- *   画像  : HTML → Chromium(puppeteer-core) → PNG（日次1枚・月次累計1枚）。画像生成AIは使わない。デザインは確定デザイン（紺・白カード2枚）。
- *   投稿  : 親＝「MM/DD 全店舗 日報／✅ 直営N/8店舗 配信成功」＋日次画像、スレッド返信＝月次累計画像（notify-slack・thread_ts）。
- *   数字  : 全店舗専用の別計算は作らない（合計・累計は店舗別の金額の合算のみ）。直営8店は店舗別日報の VM と再照合し、1件でも不一致・検算NGなら送らず exit 2。
+ *   データ: Edge Function daily-report-card の action=all_stores（RPC all_stores_report_vm＝店舗別日報と同じ daily_report_card_vm を全対象店舗分）
+ *   投稿  : 親＝日次の文章（見出し・配信状況・合計・注目・店舗別）、スレッド返信＝月次累計の文章（notify-slack・thread_ts）。画像は作らない。
+ *   数字  : 全店舗専用の別計算は作らない（合計・累計は店舗別の金額の合算のみ）。直営店は店舗別日報の VM と再照合し、1件でも不一致・検算NGなら送らず exit 2。
  *   重複  : dedupe_key=all_stores_report:<日付>:parent / :monthly。同日の再実行は duplicate（親の ts を使ってスレッドも重複しない）。
  *
  * 使い方: node scripts/all-stores-report-card.mjs --date 2026-11-10 --channel report.all-stores [--test] [--no-send] [--out ./out] [--data-file data.json]
- * 環境変数: NOTIFY_SLACK_SECRET / DAILY_REPORT_API / NOTIFY_SLACK_URL / CHROME_PATH / REPORT_DEDUPE_SUFFIX（再送時のみ）
+ * 環境変数: NOTIFY_SLACK_SECRET / DAILY_REPORT_API / NOTIFY_SLACK_URL / REPORT_DEDUPE_SUFFIX（再送時のみ）
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 
 const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => {
   if (v.startsWith('--')) a.push([v.slice(2), (arr[i + 1] && !arr[i + 1].startsWith('--')) ? arr[i + 1] : true]);
@@ -22,7 +20,6 @@ const args = Object.fromEntries(process.argv.slice(2).reduce((a, v, i, arr) => {
 const API = process.env.DAILY_REPORT_API || 'https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/daily-report-card';
 const SLACK_API = process.env.NOTIFY_SLACK_URL || 'https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/notify-slack';
 const SECRET = process.env.NOTIFY_SLACK_SECRET || '';
-const PORTAL_URL = process.env.PORTAL_URL || 'https://mirai-oss.github.io/tori-dashboard/?tab=dash';
 const OUT = args.out || '.';
 const SUFFIX = process.env.REPORT_DEDUPE_SUFFIX || '';
 const log = (...a) => console.log('[all-stores-report]', ...a);
@@ -30,7 +27,7 @@ const log = (...a) => console.log('[all-stores-report]', ...a);
 const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
 const ymd = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || '')); return m ? { y: +m[1], m: +m[2], d: +m[3] } : null; };
 const md = (s) => { const t = ymd(s); return t ? `${t.m}/${t.d}` : ''; };
-const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));   // Slack の文章で記号として扱われる文字
 const pct = (v, d = 1) => (num(v) === null ? '—' : (num(v) * 100).toFixed(d) + '%');
 const yenS = (n) => (num(n) === null ? '—' : '¥' + Math.round(num(n)).toLocaleString('ja-JP'));
 const cnt = (n) => (num(n) === null ? '—' : Math.round(num(n)).toLocaleString('ja-JP'));
@@ -60,6 +57,7 @@ function dailyRow(s) {
   if (fr === null || lr === null) fl = null;
   return {
     name: s.store_name, consigned: s.consigned, open,
+    noData: !v.has_data && !(num(v.mtd_sales) > 0),   // 月内に一度も売上データが無い店は「休業」と区別する
     sales: open ? S : null,
     lunch: open && show ? (B.has_lunch ? num(B.lunch) : null) : null, dinner: open && show ? num(B.dinner) : null,
     budget: open ? num(v.budget_ratio_today) : null,
@@ -80,7 +78,7 @@ function monthlyRow(s) {
   const lyOk = num(m.ly_days) > 0 && num(m.ly_sales) > 0;
   const lunch = num(m.lunch), dinner = num(m.dinner);
   return {
-    name: s.store_name, consigned: s.consigned, open,
+    name: s.store_name, consigned: s.consigned, open, noData: !(S > 0),
     sales: open ? S : null,
     lunch: open && num(m.bd_bad_days) === 0 ? (lunch > 0 ? lunch : null) : null, dinner: open && num(m.bd_bad_days) === 0 ? dinner : null,
     budget: open ? num(v.mtd_budget_ratio) : null,
@@ -106,7 +104,7 @@ function totalRow(rows) {
   const lyS = sum((r) => r._lyS), lyD = sum((r) => r._lyD);
   const guests = sum((r) => r.guests), sales = sum((r) => r.sales);
   return {
-    name: '合計（12店舗）', sales, lunch: sum((r) => r.lunch), dinner: sum((r) => r.dinner),
+    name: `合計（${rows.length}店舗）`, sales, lunch: sum((r) => r.lunch), dinner: sum((r) => r.dinner),
     budget: budD > 0 ? budS / budD : null, yoy: lyD > 0 ? lyS / lyD : null, guests, avg: guests > 0 ? sales / guests : null,
     labor: fls > 0 ? lab / fls : null, food: fls > 0 ? cost / fls : null, fl: fls > 0 ? (lab + cost) / fls : null,
     review: sum((r) => r.review), _total: true,
@@ -139,7 +137,11 @@ function alerts(rows, kind) {
 async function selfCheck(data, date) {
   const issues = [];
   const st = data.stores || [];
-  if (st.length !== 12) issues.push(`店舗数が12ではない(${st.length})`);
+  // 店舗数は固定しない（2026-11-29: 店舗の追加で配信が止まらないように）。代わりに、空・重複・直営数の食い違いを不一致として扱う
+  if (!st.length) issues.push('店舗が0件');
+  if (new Set(st.map((x) => x.store_id)).size !== st.length) issues.push('店舗が重複している');
+  const directN = st.filter((x) => !x.consigned).length;
+  if (!directN || directN !== num(data.direct_total)) issues.push(`直営の店舗数が合わない(${directN}/${data.direct_total})`);
   if (!args['data-file'] && SECRET) {
     // 直営8店: 店舗別日報と同じ経路（action=vm）で取り直し、表示に使う主要キーが完全一致すること
     const KEYS = ['sales_today', 'guests_today', 'budget_ratio_today', 'labor_ratio_today', 'food_cost_ratio_today', 'fl_ratio_today', 'mtd_sales', 'mtd_guests', 'mtd_budget_ratio', 'mtd_labor_ratio', 'mtd_food_cost_ratio', 'mtd_fl_ratio', 'cost_today', 'cost_mtd', 'google_review_day_increase', 'google_review_month_increase'];
@@ -158,128 +160,42 @@ async function selfCheck(data, date) {
   return issues;
 }
 
-// ---------- HTML ----------
-const W = 1230;
-const CSS = `
-:root{--navy:#14213f;--ink:#1a1a1a;--gray:#5b6470;--line:#e3e7ee;--bg:#eef1f6;--good:#127a31;--bad:#d9342b}
-*{box-sizing:border-box;margin:0;padding:0}
-html,body{width:${W}px;background:var(--navy);color:var(--ink);font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans CJK JP","Noto Sans JP","Yu Gothic",sans-serif;-webkit-font-smoothing:antialiased}
-.page{width:${W}px;background:var(--navy);padding:22px 8px 28px}
-header{display:flex;justify-content:space-between;align-items:flex-start;color:#fff;padding:0 14px 16px}
-.logo{display:flex;align-items:center;gap:12px;font-weight:800;font-size:26px;letter-spacing:2px}
-.logo b{display:inline-block;width:34px;height:34px;border:3px solid #fff;border-radius:6px;text-align:center;line-height:28px;font-size:22px}
-h1{font-size:40px;font-weight:900;margin-top:2px;white-space:nowrap}h1 small{font-size:24px;font-weight:700;margin-left:8px}
-.hr{display:flex;align-items:center;gap:12px;margin-top:6px;flex-shrink:0}
-.dpill{border:2px solid rgba(255,255,255,.6);border-radius:24px;padding:8px 20px;font-size:24px;font-weight:800;white-space:nowrap}
-.tabs{display:flex;white-space:nowrap;flex-shrink:0;border:2px solid rgba(255,255,255,.4);border-radius:20px;overflow:hidden;font-size:22px;font-weight:800}
-.tabs span{padding:8px 18px;color:rgba(255,255,255,.75)}.tabs span.on{background:#fff;color:var(--navy)}
-.kind{white-space:nowrap;flex-shrink:0;background:#fff;color:var(--navy);border-radius:20px;padding:9px 20px;font-size:24px;font-weight:900}
-.card{background:#fff;border-radius:22px;margin-bottom:16px;padding:14px 12px 14px;box-shadow:0 1px 6px rgba(20,30,60,.08)}
-.ttl{font-size:30px;font-weight:900;display:flex;align-items:center;gap:12px;padding:2px 12px 12px;white-space:nowrap}
-.ttl i{display:inline-block;width:34px;height:34px;border-radius:8px;background:var(--navy)}
-table{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
-th{background:#eef1f6;font-size:15px;font-weight:800;line-height:1.2;padding:8px 2px;border-right:1px solid #fff}
-td{height:50px;border-bottom:1px solid var(--line);border-right:1px solid var(--line);text-align:center;font-size:17px;font-weight:600;padding:0 2px;white-space:nowrap;overflow:hidden}
-td.l{text-align:left;font-weight:800;padding-left:6px}td.no{font-weight:700}
-td.sales{font-weight:800;letter-spacing:-.3px}
-td.ok{background:#e6f7ea;color:var(--good);font-weight:800}td.ng{background:#fde8e6;color:var(--bad);font-weight:800}td.rv{color:var(--good);font-weight:900}
-td.cl{color:#8a93a0;font-weight:700}
-tr.tot td{background:#e6f7ea;font-weight:800;border-bottom:none;font-size:16px}
-.bd{display:inline-block;min-width:62px;border-radius:9px;padding:6px 4px;white-space:nowrap;color:#fff;font-size:16px;font-weight:900}
-.g-ex{background:#126b2c}.g-no{background:#3dbb5a}.g-wa{background:#f0a020}.g-da{background:#d9342b}
-.al{display:grid;grid-template-columns:56px 1fr 2px 250px 300px;align-items:center;border-radius:16px;height:64px;margin:0 6px 10px;padding:0 16px}
-.al.bad{background:#fde8e6;border:1px solid #f3b9b4}.al.good{background:#e6f7ea;border:1px solid #b4e0bf}
-.al .ic{font-size:34px;font-weight:900}.al.bad .ic{color:var(--bad)}.al.good .ic{color:var(--good)}
-.al .t{font-size:26px;font-weight:900}.al .t small{font-size:19px;font-weight:700;color:#444;margin-left:6px}
-.al .sep{width:2px;height:34px;background:#c9cfd9}
-.al .st{font-size:24px;padding:0 6px;font-weight:900;text-align:center;overflow:hidden;white-space:nowrap}
-.al .v{font-size:32px;font-weight:900;text-align:center;white-space:nowrap}.al.bad .v{color:var(--bad)}.al.good .v{color:var(--good)}.al .v small{font-size:21px;margin-left:8px}
-.none{padding:14px 18px;font-size:22px;color:var(--gray);font-weight:700}
-.gen{color:rgba(255,255,255,.55);font-size:14px;text-align:right;padding:2px 14px 0}
-`;
-const COLS = [
-  ['No', 38], ['店舗', 140], ['@sales', 140], ['@lunch', 116], ['@dinner', 128], ['予算比', 78], ['前年比', 78], ['客数', 56], ['客単価', 74], ['人件費率', 68], ['原価率', 64], ['FL比率', 64], ['口コミ増加', 66], ['評価', 80],
-];
-function table(rows, kind) {
-  const monthly = kind === 'monthly';
-  const head = COLS.map(([n, w]) => {
-    const t = n === '@sales' ? (monthly ? '累計売上<br>(店内POS)' : '売上<br>(店内POS)') : n === '@lunch' ? (monthly ? 'ランチ累計' : 'ランチ<br>売上') : n === '@dinner' ? (monthly ? 'ディナー累計' : 'ディナー<br>売上') : n === '口コミ増加' ? '口コミ<br>増加' : n;
-    return `<th style="width:${w}px">${t}</th>`;
-  }).join('');
-  const ratio = (v) => pct(v);
-  const body = rows.map((r, i) => {
-    if (!r.open) return `<tr><td class="no">${i + 1}</td><td class="l">${esc(r.name)}</td><td class="cl" colspan="12">休業（売上なし）</td></tr>`;
-    const bc = r.budget === null ? '' : r.budget >= 1 ? 'ok' : 'ng';
-    const bd = r.grade ? `<span class="bd ${r.grade.cls}">${r.grade.label}</span>` : '';
-    return `<tr><td class="no">${i + 1}</td><td class="l">${esc(r.name)}</td><td class="sales">${yenS(r.sales)}</td><td>${r.lunch === null ? '—' : yenS(r.lunch)}</td><td>${r.dinner === null ? '—' : yenS(r.dinner)}</td>`
-      + `<td class="${bc}">${ratio(r.budget)}</td><td>${ratio(r.yoy)}</td><td>${cnt(r.guests)}</td><td>${yenS(r.avg)}</td><td>${ratio(r.labor)}</td><td>${ratio(r.food)}</td><td>${ratio(r.fl)}</td>`
-      + `<td class="rv">${r.review === null ? '—' : (r.review >= 0 ? '+' : '') + r.review + '件'}</td><td>${bd}</td></tr>`;
-  }).join('');
-  let tot = '';
-  if (monthly) {
-    const t = totalRow(rows);
-    tot = `<tr class="tot"><td colspan="2" class="l">合計（12店舗）</td><td class="sales">${yenS(t.sales)}</td><td>${yenS(t.lunch)}</td><td>${yenS(t.dinner)}</td><td>${ratio(t.budget)}</td><td>${ratio(t.yoy)}</td><td>${cnt(t.guests)}</td><td>${yenS(t.avg)}</td><td>${ratio(t.labor)}</td><td>${ratio(t.food)}</td><td>${ratio(t.fl)}</td><td class="rv">${t.review >= 0 ? '+' : ''}${t.review}件</td><td></td></tr>`;
+// ---------- 文章（値が無い項目は書かない） ----------
+const MARK = { 'g-ex': '🟢', 'g-no': '🟢', 'g-wa': '🟡', 'g-da': '🔴' };
+const join = (list) => list.filter(Boolean).join('・');
+const signed = (n) => (n >= 0 ? '+' : '') + n + '件';
+function valueLines(r) {
+  const cmp = join([r.budget !== null && `予算比 ${pct(r.budget)}`, r.yoy !== null && `前年比 ${pct(r.yoy)}`]);
+  const out = [`　売上 *${yenS(r.sales)}* ${cmp ? `（${cmp}）` : ''}`.trimEnd(), `　客数 ${cnt(r.guests)}人・客単価 ${yenS(r.avg)}`];
+  if (r.lunch > 0) out.push(`　昼 ${yenS(r.lunch)}／夜 ${yenS(r.dinner)}`);
+  const c = join([r.labor !== null && `人件費 ${pct(r.labor)}`, r.food !== null && `原価 ${pct(r.food)}`, r.fl !== null && `FL ${pct(r.fl)}`, r.review !== null && `口コミ ${signed(r.review)}`]);
+  if (c) out.push('　' + c);
+  return out;
+}
+function storeText(r, i) {
+  if (!r.open) return `${i + 1}. *${esc(r.name)}*　${r.noData ? '売上データなし' : '休業（売上なし）'}`;
+  return [`${i + 1}. *${esc(r.name)}*${r.grade ? `　${MARK[r.grade.cls]}${r.grade.label}` : ''}`, ...valueLines(r)].join('\n');
+}
+function totalText(rows, kind) {
+  const t = totalRow(rows);
+  if (kind === 'daily') { t.budget = null; t.yoy = null; t.lunch = null; t.labor = null; t.food = null; t.fl = null; }   // 日次の合計は金額・客数・口コミだけ
+  return [`*全体合計（${rows.length}店舗）*`, ...valueLines(t)].join('\n');
+}
+function alertText(list) {
+  if (!list.length) return '該当する店舗はありません';
+  return list.map((a) => `${a.lv === 'bad' ? '⚠️' : '✅'} ${a.t}：${esc(a.store)} ${a.val}${a.diff}`).join('\n');
+}
+// 1つの欄は 3,000 文字までなので、段落の区切りで分ける。expand=true は「もっと見る」で畳まれないようにする指定
+function toBlocks(parts) {
+  const chunks = [];
+  for (const p of parts) {
+    const last = chunks.length - 1;
+    if (last >= 0 && chunks[last].length + p.length + 2 <= 2900) chunks[last] += '\n\n' + p; else chunks.push(p);
   }
-  return `<table><thead><tr>${head}</tr></thead><tbody>${body}${tot}</tbody></table>`;
+  return chunks.map((t) => ({ type: 'section', expand: true, text: { type: 'mrkdwn', text: t } }));
 }
-function alertHtml(list) {
-  if (!list.length) return '<div class="none">該当する店舗はありません</div>';
-  return list.map((a) => `<div class="al ${a.lv}"><span class="ic">${a.lv === 'bad' ? '⚠' : '✓'}</span><span class="t">${esc(a.t)}<small>${esc(a.sub)}</small></span><span class="sep"></span><span class="st">${esc(a.store)}</span><span class="v">${esc(a.val)}<small>${esc(a.diff)}</small></span></div>`).join('');
-}
-function buildHtml(kind, data, rows) {
-  const d = ymd(data.date), mf = ymd(data.month_from);
-  const wk = '日月火水木金土'[new Date(Date.UTC(d.y, d.m - 1, d.d)).getUTCDay()];
-  const monthly = kind === 'monthly';
-  const title = monthly ? '全店舗 月次累計' : '全店舗 日報';
-  const dateTxt = monthly ? `${d.y}年${d.m}月（${mf.m}/${mf.d}〜${d.m}/${d.d}）` : `${d.y}年${d.m}月${d.d}日（${wk}）`;
-  const right = monthly ? '<span class="kind">月次累計</span>' : '<div class="tabs"><span class="on">日次</span><span>週次</span><span>月次</span></div>';
-  const sub = monthly ? `（12店舗：${mf.m}/${mf.d}〜${d.m}/${d.d} 累計）` : '（12店舗）';
-  const alTitle = monthly ? `アラート / 注目店舗（${d.m}月 累計）` : 'アラート / 注目店舗';
-  const gen = new Date().toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=${W}"><title>${title} ${esc(data.date)}</title><style>${CSS}</style></head><body><div class="page">
-<header><div><div class="logo"><b>N</b>NSTYLE GROUP</div><h1>${title}<small>（本部・経営用）</small></h1></div><div class="hr"><div class="dpill">${dateTxt}</div>${right}</div></header>
-<section class="card"><div class="ttl"><i></i>店舗別サマリー${sub}</div>${table(rows, kind)}</section>
-<section class="card"><div class="ttl"><i></i>${alTitle}</div>${alertHtml(alerts(rows, kind))}</section>
-<div class="gen">生成 ${gen}　正本: 店舗別日報と同じ集計（直営8＋業務委託4）</div>
-</div></body></html>`;
-}
-
-// ---------- PNG ----------
-function chromePath() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cands = os.platform() === 'darwin'
-    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium']
-    : ['/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/usr/bin/chromium-browser', '/usr/bin/chromium'];
-  return cands.find((p) => fs.existsSync(p)) || null;
-}
-async function renderPngs(jobs) {
-  const { default: puppeteer } = await import('puppeteer-core');
-  const exe = chromePath();
-  if (!exe) throw new Error('Chrome が見つかりません（CHROME_PATH を指定）');
-  const browser = await puppeteer.launch({ executablePath: exe, headless: 'new', args: ['--no-sandbox', '--disable-setuid-sandbox', '--font-render-hinting=none', '--hide-scrollbars'] });
-  try {
-    for (const j of jobs) {
-      // 2026-11-18: 描画を最大 3 回までやり直す（外部の読み込みが長引いて 30 秒で失敗することがあるため。2 回目以降は load で進める・待ちは 60 秒まで）
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        const page = await browser.newPage();
-        try {
-          await page.setViewport({ width: W, height: 1500, deviceScaleFactor: 1.5 });
-          await page.setContent(j.html, { waitUntil: attempt === 1 ? 'networkidle0' : 'load', timeout: 60000 });
-          await Promise.race([page.evaluate(() => document.fonts.ready), new Promise((r) => setTimeout(r, 15000))]);
-          const el = await page.$('.page');
-          if (!el) throw new Error('.page が見つかりません');
-          await el.screenshot({ path: j.png, type: 'png' });
-          await page.close().catch(() => {});
-          break;
-        } catch (e) {
-          console.error(`[all-stores-report-card] 描画に失敗（${attempt}/3）: ${e && e.message}`);
-          await page.close().catch(() => {});
-          if (attempt === 3) throw e;
-          await new Promise((r) => setTimeout(r, 3000));
-        }
-      }
-    }
-  } finally { await browser.close(); }
+function reportParts(kind, rows, head) {
+  return [head, totalText(rows, kind), `*注目*\n${alertText(alerts(rows, kind))}`, '*店舗別*', ...rows.map(storeText)];
 }
 
 async function slackSend(body) {
@@ -298,41 +214,34 @@ async function slackSend(body) {
   const stores = data.stores || [];
   const issues = await selfCheck(data, date);
   if (issues.length) { console.error('[all-stores-report] 検算NG（配信しません）:\n - ' + issues.join('\n - ')); process.exit(2); }
-  log(`検算OK: 12店 / ${args['data-file'] ? '（--data-file のため店舗別日報との再照合は省略）' : '直営8店の店舗別日報との再照合 一致・不一致0'}`);
+  log(`検算OK: ${stores.length}店 / ${args['data-file'] ? '（--data-file のため店舗別日報との再照合は省略）' : '直営8店の店舗別日報との再照合 一致・不一致0'}`);
   const dRows = stores.map(dailyRow), mRows = stores.map(monthlyRow);
-  fs.mkdirSync(OUT, { recursive: true });
-  const jobs = [
-    { kind: 'daily', html: buildHtml('daily', data, dRows), png: path.join(OUT, `all-stores-daily-${date}.png`) },
-    { kind: 'monthly', html: buildHtml('monthly', data, mRows), png: path.join(OUT, `all-stores-monthly-${date}.png`) },
-  ];
-  for (const j of jobs) fs.writeFileSync(j.png.replace(/\.png$/, '.html'), j.html);
-  if (args['html-only']) return;
-  await renderPngs(jobs);
-  for (const j of jobs) log('PNG:', j.png, fs.statSync(j.png).size, 'bytes');
-  if (args['no-send']) { console.log(JSON.stringify({ ok: true, sent: false })); return; }
-
-  const channel = args.channel || process.env.SLACK_CHANNEL_KEY;
-  if (!channel) throw new Error('--channel が必要です');
-  const urls = {};
-  for (const j of jobs) {
-    const up = await api({ action: 'upload', date, store_key: `all-stores-${j.kind}`, png_base64: fs.readFileSync(j.png).toString('base64') });
-    urls[j.kind] = up.url; log('Storage:', up.path);
-  }
-  const directTotal = num(data.direct_total) || 8;
+  const directTotal = num(data.direct_total);
   const direct = stores.filter((s) => !s.consigned).map((s) => s.store_name);
   const delivered = new Set(data.delivered_direct || []);
   const okN = direct.filter((n) => delivered.has(n)).length;
   const missing = direct.filter((n) => !delivered.has(n));
   const mark = args.test ? '【テスト】' : '';
+  const d = ymd(date), wk = '日月火水木金土'[new Date(Date.UTC(d.y, d.m - 1, d.d)).getUTCDay()];
   const head = `${mark}${md(date)} 全店舗 日報`;
   const status = okN >= directTotal ? `✅ 直営${okN}/${directTotal}店舗 配信成功` : `⚠ 直営${okN}/${directTotal}店舗 配信成功（未配信: ${missing.join('・')}）`;
+  const monthHead = `${mark}全店舗 月次累計（${md(data.month_from)}〜${md(date)}）`;
+  const dailyParts = reportParts('daily', dRows, `📊 *${mark}${md(date)}（${wk}） 全店舗 日報*\n${esc(status)}`);
+  const monthlyParts = reportParts('monthly', mRows, `📅 *${monthHead}*`);
+  fs.mkdirSync(OUT, { recursive: true });
+  for (const [kind, parts] of [['daily', dailyParts], ['monthly', monthlyParts]]) {
+    const f = path.join(OUT, `all-stores-${kind}-${date}.txt`);
+    fs.writeFileSync(f, parts.join('\n\n'));
+    log('本文:', f, parts.join('\n\n').length, '文字');
+  }
+  if (args['no-send']) { console.log(JSON.stringify({ ok: true, sent: false })); return; }
+
+  const channel = args.channel || process.env.SLACK_CHANNEL_KEY;
+  if (!channel) throw new Error('--channel が必要です');
   const parent = await slackSend({
     action: 'send', channel_key: channel, source: 'tori-dashboard', event: 'report_all_stores_daily',
-    text: `${head}\n${status}\n全12店舗・日次画像`,
-    blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `*${head}*\n${status}\n全12店舗・日次画像` } },
-      { type: 'image', image_url: urls.daily, alt_text: `全12店舗 日次 ${date}` },
-    ],
+    text: `${head}\n${status}`,
+    blocks: toBlocks(dailyParts),
     dedupe_key: `all_stores_report:${date}:parent${mark ? ':test' : ''}${SUFFIX}`, username: '経営日報', icon_emoji: ':bar_chart:',
     ref: { table: 'all_stores_report', id: `daily:${date}` },
   });
@@ -340,11 +249,8 @@ async function slackSend(body) {
   if (!parent.ts) throw new Error('親投稿の投稿ID(ts)が取得できません');
   const th = await slackSend({
     action: 'send', channel_key: channel, source: 'tori-dashboard', event: 'report_all_stores_monthly', thread_ts: parent.ts,
-    text: `${mark}${md(date)} 全店舗 月次累計（${md(data.month_from)}〜${md(date)}）`,
-    blocks: [
-      { type: 'section', text: { type: 'mrkdwn', text: `*${mark}全店舗 月次累計（${md(data.month_from)}〜${md(date)}）*` } },
-      { type: 'image', image_url: urls.monthly, alt_text: `全12店舗 月次累計 ${data.month_from}〜${date}` },
-    ],
+    text: monthHead,
+    blocks: toBlocks(monthlyParts),
     dedupe_key: `all_stores_report:${date}:monthly${mark ? ':test' : ''}${SUFFIX}`, username: '経営日報', icon_emoji: ':bar_chart:',
     ref: { table: 'all_stores_report', id: `monthly:${date}` },
   });
