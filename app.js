@@ -7365,13 +7365,37 @@ async function loadRequestLog_(force){
     const r=await fetch(SSO_SUPA_URL+'/rest/v1/rpc/request_history',{ method:'POST', headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt, 'Content-Type':'application/json' }, body:JSON.stringify({ p_month:ym }) });
     const d=await r.json().catch(()=>null);
     if(!r.ok) throw new Error((d&&(d.message||d.hint))?String(d.message||d.hint):('HTTP '+r.status));
-    D.reqLog={ ym, loading:false, rows:Array.isArray(d)?d:[], err:'', at:Date.now() }; fetchReqPending_();
+    const rows=Array.isArray(d)?d:[];
+    await fetchCtStates_(rows.filter(x=>x.kind==='cost_transfer'&&x.status==='pending').map(x=>x.ref_id));
+    D.reqLog={ ym, loading:false, rows, err:'', at:Date.now() }; fetchReqPending_();
   }catch(e){
     const m=String(e&&e.message||e);
     D.reqLog={ ym, loading:false, rows:[], err:/function .*request_history|schema cache|404/.test(m)?'申請履歴のデータベース設定がまだ適用されていません（管理者がSQLを適用すると表示されます）':m, at:Date.now() };
   }
   if(S.tab==='requestLog'&&!targetModalOpen_()) render();
 }
+// 仕入れ移動の2段階承認（2026-12-01）: いまの段階と、自分が押せるかを取る。取れない時は今までどおりボタンを出す（担当の判定はDB側で必ず行う）。
+async function fetchCtStates_(ids){
+  const out=Object.assign({},D.ctState);
+  await Promise.all((ids||[]).map(async id=>{
+    delete out[id];
+    try{ const s=await reqFormRpc_('cost_transfer_approval_state',{ p_id:id }); if(s&&s.stage) out[id]=s; }catch(e){}
+  }));
+  D.ctState=out;
+}
+// 段階に合わせた表示。stage: single（1回の承認）／first（第一承認待ち）／final（最終承認待ち）
+function ctUi_(id, listStage){
+  const s=(D.ctState||{})[id]; const stage=(s&&s.stage)||listStage||'single';
+  const badge=stage==='first'?'第一承認待ち':stage==='final'?'最終承認待ち':'';
+  const canAct=s?!!s.can_act:true;
+  const notes=[];
+  if(stage!=='single'&&s&&s.first_by) notes.push('第一承認: '+s.first_by+(s.first_at?'（'+fmtJst_(s.first_at)+'）':''));
+  if(!canAct&&s&&s.waiting&&stage!=='single') notes.push((stage==='first'?'第一承認':'最終承認')+'は'+s.waiting+'さんが行います');
+  return { stage, badge, canAct, note:notes.join('／'),
+    button:stage==='first'?'第一承認':stage==='final'?'最終承認してPLへ反映':'承認してPLへ反映',
+    ask:stage==='first'?'この申請を第一承認しますか？（PLへの反映は最終承認のあとです）':stage==='final'?'この申請を最終承認してPLへ反映しますか？':'この申請を承認してPLへ反映しますか？' };
+}
+const CT_FIRST_DONE_='第一承認しました（PLへの反映は最終承認のあとです）';
 function viewRequestLog(){
   const sub=S.reqSub||'log';
   const subBar=`<div style="display:flex;gap:8px;margin-bottom:10px"><button class="icon-btn ${sub==='log'?'primary':''}" onclick="App.reqSub('log')">📜 申請履歴${(D.reqPending&&D.reqPending.total)?` <span class="badge ng">${D.reqPending.total}</span>`:''}</button><button class="icon-btn ${sub==='forms'?'primary':''}" onclick="App.reqSub('forms')">📎 申請フォームURL</button></div>`;
@@ -7396,10 +7420,16 @@ function reqLogRows_(){   // 種類・申請者・店舗・移動元・移動先
     return true;
   });
 }
+function ctLogButtons_(id){
+  const u=ctUi_(id);
+  const note=u.note?`<div class="mut" style="margin-top:4px;font-size:10.5px">${esc(u.note)}</div>`:'';
+  if(!u.canAct) return note;
+  return note+`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(id)}" onclick="App.reqCtDecide(this.dataset.id,'approve')">${u.button}</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(id)}" onclick="App.reqCtDecide(this.dataset.id,'reject')">却下</button></div>`;
+}
 function reqLogRowHtml_(r){
   const stCls=(st)=>st==='approved'?'color:#4c7d5c':st==='rejected'?'color:#b5502f':st==='pending'?'color:#a2803f':'color:#8c8375';
   return `<tr><td style="white-space:nowrap">${esc(fmtJst_(r.occurred_at))}</td><td>${esc(REQLOG_KIND_[r.kind]||r.kind)}</td><td>${esc(r.requester||'')}</td><td>${esc(r.summary||'')}</td><td style="text-align:right">${r.amount!=null?yen(r.amount):''}</td>
-        <td style="${stCls(r.status)};white-space:nowrap">${esc(REQLOG_STATUS_[r.status]||r.status)}</td><td style="white-space:nowrap">${esc(r.decided_at?fmtJst_(r.decided_at):'')}</td><td>${esc(r.decided_by||'')}${(r.kind==='spot_labor_request'&&r.status==='pending')?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.spotReqDecide(this.dataset.id,'approved')">承認</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.spotReqDecide(this.dataset.id,'rejected')">却下</button></div>`:''}${(r.kind==='spot_labor_request'||(r.kind==='cost_transfer'&&r.status!=='approved'))?`<div style="margin-top:4px;white-space:nowrap">${(r.kind==='spot_labor_request'||r.status==='pending')?`<button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" data-k="${r.kind==='spot_labor_request'?'spot':'transfer'}" onclick="App.reqEditOpen(this.dataset.k,this.dataset.id)">編集</button> `:''}<button class="icon-btn" style="padding:2px 8px;font-size:11px;color:#b5502f" data-id="${esc(r.ref_id)}" data-k="${r.kind==='spot_labor_request'?'spot':'transfer'}" onclick="App.reqDelete(this.dataset.k,this.dataset.id)">削除</button></div>`:''}${(r.kind==='cost_transfer'&&r.status==='approved')?`<div class="mut" style="margin-top:4px;font-size:10.5px">取り消しは「🔀仕入れ移動」の履歴から</div>`:''}${(r.kind==='cost_transfer'&&r.status==='pending')?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqCtDecide(this.dataset.id,'approve')">承認してPLへ反映</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqCtDecide(this.dataset.id,'reject')">却下</button></div>`:''}${(r.kind==='retirement'&&r.status==='pending')?`<div style="margin-top:4px"><a href="${NIPPO_RETIRE_URL_}" target="_blank" rel="noopener" style="font-size:11px">承認・却下はこちら ↗</a></div>`:''}${(r.kind==='expense'&&r.status==='pending')?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqExpDecide(this.dataset.id,'approve')">承認</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqExpDecide(this.dataset.id,'reject')">差戻し</button></div>`:''}${(r.kind==='attendance'&&r.status==='pending'&&!/^change:/.test(String(r.ref_id)))?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.kintaiReqDecide(this.dataset.id,'approve')">${/打刻削除/.test(String(r.summary))?'承認して削除':'承認'}</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.kintaiReqDecide(this.dataset.id,'reject')">却下</button><div class="mut" style="font-size:10.5px;margin-top:2px">マスターのみ。承認で管理システムとスマレジに反映</div></div>`:''}${(r.kind==='attendance'&&r.status==='unacked')?`<div class="mut" style="margin-top:4px;font-size:10.5px">確認は Slack（勤怠確認）の「○ 確認した」から</div>`:''}</td></tr>`;
+        <td style="${stCls(r.status)};white-space:nowrap">${esc((r.kind==='cost_transfer'&&r.status==='pending'&&ctUi_(r.ref_id).badge)||REQLOG_STATUS_[r.status]||r.status)}</td><td style="white-space:nowrap">${esc(r.decided_at?fmtJst_(r.decided_at):'')}</td><td>${esc(r.decided_by||'')}${(r.kind==='spot_labor_request'&&r.status==='pending')?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.spotReqDecide(this.dataset.id,'approved')">承認</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.spotReqDecide(this.dataset.id,'rejected')">却下</button></div>`:''}${(r.kind==='spot_labor_request'||(r.kind==='cost_transfer'&&r.status!=='approved'))?`<div style="margin-top:4px;white-space:nowrap">${(r.kind==='spot_labor_request'||r.status==='pending')?`<button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" data-k="${r.kind==='spot_labor_request'?'spot':'transfer'}" onclick="App.reqEditOpen(this.dataset.k,this.dataset.id)">編集</button> `:''}<button class="icon-btn" style="padding:2px 8px;font-size:11px;color:#b5502f" data-id="${esc(r.ref_id)}" data-k="${r.kind==='spot_labor_request'?'spot':'transfer'}" onclick="App.reqDelete(this.dataset.k,this.dataset.id)">削除</button></div>`:''}${(r.kind==='cost_transfer'&&r.status==='approved')?`<div class="mut" style="margin-top:4px;font-size:10.5px">取り消しは「🔀仕入れ移動」の履歴から</div>`:''}${(r.kind==='cost_transfer'&&r.status==='pending')?ctLogButtons_(r.ref_id):''}${(r.kind==='retirement'&&r.status==='pending')?`<div style="margin-top:4px"><a href="${NIPPO_RETIRE_URL_}" target="_blank" rel="noopener" style="font-size:11px">承認・却下はこちら ↗</a></div>`:''}${(r.kind==='expense'&&r.status==='pending')?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqExpDecide(this.dataset.id,'approve')">承認</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.reqExpDecide(this.dataset.id,'reject')">差戻し</button></div>`:''}${(r.kind==='attendance'&&r.status==='pending'&&!/^change:/.test(String(r.ref_id)))?`<div style="margin-top:4px;white-space:nowrap"><button class="icon-btn primary" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.kintaiReqDecide(this.dataset.id,'approve')">${/打刻削除/.test(String(r.summary))?'承認して削除':'承認'}</button> <button class="icon-btn" style="padding:2px 8px;font-size:11px" data-id="${esc(r.ref_id)}" onclick="App.kintaiReqDecide(this.dataset.id,'reject')">却下</button><div class="mut" style="font-size:10.5px;margin-top:2px">マスターのみ。承認で管理システムとスマレジに反映</div></div>`:''}${(r.kind==='attendance'&&r.status==='unacked')?`<div class="mut" style="margin-top:4px;font-size:10.5px">確認は Slack（勤怠確認）の「○ 確認した」から</div>`:''}</td></tr>`;
 }
 function reqLogBodyHtml_(){   // 件数＋表（絞り込み入力のたびにここだけ描き直す＝入力欄を作り直さない）
   if(S.reqLogKind==='quote') return quoteBodyHtml_();
@@ -9856,8 +9886,9 @@ function ctAdminPendingHtml_(m){
   if(p.err) return `<div class="empty" style="color:#b5502f">${esc(p.err)}</div>`;
   const rows=p.rows||[];
   if(!rows.length) return `<div class="empty">承認待ちの申請はありません</div>`;
-  return `<div style="max-height:440px;overflow-y:auto">${rows.map(r=>`
+  return `<div style="max-height:440px;overflow-y:auto">${rows.map(r=>{ const u=ctUi_(r.id,r.stage); return `
     <div class="panel" style="padding:10px;margin-bottom:8px">
+      ${u.badge?`<div style="font-size:12px;font-weight:700;color:#a2803f;margin-bottom:2px">${u.badge}</div>`:''}
       <div style="display:flex;justify-content:space-between;font-size:11px;color:#8c8375">
         <span>移動日: ${esc(r.date)}</span><span>${esc(fmtJst_(r.submittedAt))} 申請</span>
       </div>
@@ -9867,11 +9898,12 @@ function ctAdminPendingHtml_(m){
       </tbody></table>
       <div style="text-align:right;font-weight:700;margin-top:4px">合計　${yen(r.total)}</div>
       ${r.note?`<div style="font-size:12px;color:#5c5348;margin-top:4px">メモ: ${esc(r.note)}</div>`:''}
-      <div class="modal-btns" style="margin-top:8px">
-        <button class="icon-btn primary" onclick="App.ctApprove('${esc(r.id)}')">承認してPLへ反映</button>
+      ${u.note?`<div class="mut" style="font-size:11px;margin-top:6px">${esc(u.note)}</div>`:''}
+      ${u.canAct?`<div class="modal-btns" style="margin-top:8px">
+        <button class="icon-btn primary" onclick="App.ctApprove('${esc(r.id)}')">${u.button}</button>
         <button class="icon-btn" onclick="App.ctReject('${esc(r.id)}')">却下</button>
-      </div>
-    </div>`).join('')}</div>`;
+      </div>`:''}
+    </div>`; }).join('')}</div>`;
 }
 function ctAdminItemsHtml_(m){
   const it=m.items||{};
@@ -10574,9 +10606,10 @@ window.App = {
         if(!d.ok){ toast(d.error||'却下に失敗しました'); return; }
         toast('却下しました'); await loadRequestLog_(true); return;
       }
-      if(!confirm('この申請を承認してPLへ反映しますか？')) return;
+      if(!confirm(ctUi_(id).ask)) return;
       toast('承認中…'); const d=await ctApi_('costTransferApprove',{id});
       if(!d.ok){ toast(d.error||'承認に失敗しました'); return; }
+      if(d.stage==='first'){ toast(CT_FIRST_DONE_); await loadRequestLog_(true); return; }
       toast('承認しました（PLへ反映）'); await loadRequestLog_(true);
       ctAfterChange_();
     }catch(e){ toast('処理できませんでした: '+(e&&e.message||e)); }
@@ -11395,6 +11428,7 @@ window.App = {
     S.modal=Object.assign({},S.modal,{pending:{loading:true}}); render();
     try{
       const d=await ctApi_('costTransferPendingList',{});
+      if(d.ok) await fetchCtStates_(d.rows.map(x=>x.id));
       if(d.ok) D.ctPendingCount=d.rows.length;   // 2026-10-03追加: モーダル内の一覧と「📋」ボタンのバッジを常に一致させる
       if(!S.modal||S.modal.type!=='costTransferAdmin') return;
       S.modal=Object.assign({},S.modal,{pending:{loading:false, rows:d.ok?d.rows:[], err:d.ok?'':(d.error||'取得に失敗しました')}});
@@ -11431,12 +11465,14 @@ window.App = {
     render();
   },
   async ctApprove(id){
-    if(!confirm('この申請を承認してPLへ反映しますか？')) return;
+    const row=((S.modal&&S.modal.pending&&S.modal.pending.rows)||[]).find(x=>x.id===id);
+    if(!confirm(ctUi_(id,row&&row.stage).ask)) return;
     toast('承認中…');
     try{
       const d=await ctApi_('costTransferApprove',{id});
       if(!d.ok){ toast(d.error||'承認に失敗しました'); return; }
-      toast('承認しました');
+      if(d.stage==='first'){ toast(CT_FIRST_DONE_); await App.ctAdminLoadPending(); return; }
+      toast('承認しました（PLへ反映）');
       await ctAfterChange_();
       await App.ctAdminLoadPending();
     }catch(e){ toast('通信エラー: '+e.message); }
