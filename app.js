@@ -7212,17 +7212,17 @@ function reqEditModal(){
   </div></div>`;
 }
 /* ---- 申請フォームURL（2026-10-05・社長/本部のみ）----
- * 退職申請・仕入れ移動・スポット人件費の「ログイン不要の申請フォーム」のURLを1か所にまとめる（何のURLか・誰が使うか・送信後どうなるか付き）。
+ * 申請フォームのURLを1か所にまとめる（仕入れ移動と経費はログインが必要・2026-12-01）（何のURLか・誰が使うか・送信後どうなるか付き）。
  * URLの合言葉はSupabase RPCで取得/再発行（再発行すると古いURLは即無効）。 */
 const KINTAI_FORM_URL_='https://mirai-oss.github.io/ns-portal/kintai.html';   // 勤怠の追加・修正申請フォーム（ポータルのログインが必要・合言葉なし）
 const REQFORMS_=[
   { key:'retire', ico:'🚪', name:'退職申請', who:'店長・チーム長（現場の責任者）', what:'退職する従業員と退職日を申請します。', after:'本部が承認すると退職日が登録され、退職日の翌日にログインと打刻が止まります（承認・却下は「アカウント管理」の退職申請一覧）。',
     get:'hr_get_retire_form_token', rotate:'hr_rotate_retire_form_token', url:t=>'https://mirai-oss.github.io/nippo/retire-form.html?k='+t },
-  { key:'transfer', ico:'🔀', name:'仕入れ移動', who:'現場のスタッフ（店舗間で商品を融通した人）', what:'移動元・移動先の店舗と、移動した商品（複数可）を申請します。', after:'社長・本部が「🔀仕入れ移動 → 現場フォーム管理」で承認すると、PLの原価（F）に反映されます。',
+  { key:'transfer', ico:'🔀', name:'仕入れ移動', who:'管理システムに登録している人（店舗間で商品を融通した人）', what:'移動元・移動先の店舗と、移動した商品（複数可）を申請します。ポータルのログインが必要で、申請者にはログインした人の名前が入ります。', after:'承認チャンネル（Slack）に届きます。第一承認 → 最終承認の担当者が、Slack か「仕入れ移動の承認」の画面で承認すると、PLの原価（F）に反映されます。',
     kind:'transfer', url:t=>'https://mirai-oss.github.io/tori-dashboard/transfer-form.html?k='+t },
   { key:'spot', ico:'⏱', name:'スポット人件費', who:'店長・現場のスタッフ（タイミー等を使った人）', what:'店舗・勤務日・金額・人数を申請します。', after:'社長・本部が「申請履歴」タブで承認すると、日別の人件費率と月次PLに反映されます。',
     kind:'spot', url:t=>'https://mirai-oss.github.io/tori-dashboard/spot-form.html?k='+t },
-  { key:'expense', ico:'🧾', name:'経費申請', who:'立て替えた人（店長・スタッフ・本部など誰でも）', what:'金額・用途・利用日・店舗・レシート写真を申請します（スマホで1分）。', after:'承認者（経費の承認ルールで自動決定）に通知が届き、社長・本部は「申請履歴」の経費申請タブで承認・差戻しできます。承認済みは月末に「N月分従業員経費」タスクへ集計されます。',
+  { key:'expense', ico:'🧾', name:'経費申請', who:'立て替えた社員（アルバイトは申請できません）', what:'金額・用途・利用日・店舗・レシート写真を申請します（スマホで1分）。ポータルのログインが必要で、申請者にはログインした人の名前が入ります。', after:'承認者（経費の承認ルールで自動決定）に通知が届き、社長・本部は「申請履歴」の経費申請タブで承認・差戻しできます。承認済みは月末に「N月分従業員経費」タスクへ集計されます。',
     kind:'expense', url:t=>'https://mirai-oss.github.io/tori-dashboard/expense-form.html?k='+t },
   { key:'quote', ico:'📋', name:'見積もり', who:'見積もりを取った人（店長・スタッフ・本部など）', what:'日付・店舗・申請者・何の見積もりか、見積書の写真を最大3社分まとめて送ります。', after:'「申請履歴」の見積もりタブで、業者ごとの金額と写真を並べて比較できます（承認の手続きはありません）。',
     kind:'quote', url:t=>'https://mirai-oss.github.io/tori-dashboard/quote-form.html?k='+t },
@@ -7238,8 +7238,8 @@ const REQFORMS_=[
   // 2026-11-30: 店舗追加（今後作ったフォームは基本的にこの一覧に入れる・社長指示）
   { key:'storeadd', ico:'🏪', name:'店舗追加', who:'マスター・社長・本部', what:'新しい店舗の情報・契約書・レジのログイン情報などを入力して登録します。登録完了までの進み具合も同じ画面で確認します。', after:'営業前の状態で登録され、担当ごとの作業と指示書がSlackに届きます。',
     fixed:'https://mirai-oss.github.io/ns-portal/store-add.html', note:'ポータルのログインが必要です（合言葉のURLではありません）。' },
-  { key:'expenseLogin', ico:'💴', name:'経費申請（ポータル画面）', who:'立て替えた人（ポータルにログインできる人）', what:'金額・用途・利用日・店舗・レシート写真を申請します。', after:'承認者に通知が届き、承認済みは月末に経費のタスクへ集計されます。',
-    fixed:'https://mirai-oss.github.io/ns-portal/expenses.html', note:'ポータルのログインが必要です。ログインなしで使うURLは、上の「経費申請」のURLです。' },
+  { key:'expenseLogin', ico:'💴', name:'経費申請（ポータル画面）', who:'立て替えた社員（アルバイトは申請できません）', what:'金額・用途・利用日・店舗・レシート写真を申請します。', after:'承認者に通知が届き、承認済みは月末に経費のタスクへ集計されます。',
+    fixed:'https://mirai-oss.github.io/ns-portal/expenses.html', note:'ポータルのログインが必要です。上の「経費申請」のURLも、ログインした社員だけが申請できます。' },
   // 2026-11-17: 入社・採用・従業員用（アルバイト／社員）の入口もここにまとめた（日報サイト nippo）
   { key:'join', ico:'🧑‍💼', name:'入社登録（入社者の登録）', who:'入社が決まった人（本人）／発行するのは本部', what:'入社者が自分で、氏名・連絡先・口座などを登録します。入社者ごとに専用の招待リンクを発行して渡します（1人1本・期限あり・使えるのは1回だけ）。', after:'登録が終わると、入社手続きのSlackのスレッドに進み具合が出て、本部が賃金・スマレジ・交通費などを確認して反映します。',
     fixed:'https://mirai-oss.github.io/nippo/?page=admin', note:'招待リンクの発行場所です。日報サイトの「アカウント管理（スタッフ）」で「🔗 招待リンクを発行」を押すと、その人専用のリンクができます（ログイン・権限が必要）。' },
@@ -7259,7 +7259,7 @@ const REQFORMS_=[
     fixed:'https://mirai-oss.github.io/nippo/?page=mydocs', note:'ログインが必要です。' },
 ];
 // 2026-11-17: 検索・カテゴリーで絞り込めるようにした（カテゴリー・言い換えの語を足す）
-const REQFORM_CAT_={ storeadd:'申請（ログインして使う）', retire:'申請フォーム（ログイン不要）', transfer:'申請フォーム（ログイン不要）', spot:'申請フォーム（ログイン不要）', expense:'申請フォーム（ログイン不要）', quote:'申請フォーム（ログイン不要）',
+const REQFORM_CAT_={ storeadd:'申請（ログインして使う）', retire:'申請フォーム（ログイン不要）', transfer:'申請（ログインして使う）', spot:'申請フォーム（ログイン不要）', expense:'申請（ログインして使う）', quote:'申請フォーム（ログイン不要）',
   kintai:'勤怠', staffshift:'勤怠', task:'本部タスク', taskslack:'本部タスク', change:'申請（ログインして使う）', expenseLogin:'申請（ログインして使う）',
   join:'入社・採用', recruit:'入社・採用', staff:'従業員の入口（日報サイト）', staffwrite:'従業員の入口（日報サイト）', cashhand:'従業員の入口（日報サイト）', manuals:'従業員の入口（日報サイト）', mydocs:'従業員の入口（日報サイト）' };
 const REQFORM_KW_={ storeadd:'店舗 追加 新店 出店 開店 登録 業務委託', retire:'辞める 退社 やめる 離職', transfer:'移動 在庫 融通 原価', spot:'タイミー 人件費 日雇い 助っ人', expense:'立替 領収書 レシート 精算', quote:'見積 見積書 業者 相見積', kintai:'打刻 出勤 退勤 修正 追加 タイムカード', task:'タスク 仕事 依頼 やること 担当 期限', taskslack:'slack スラック タスク 依頼 担当 期限 通知',
@@ -7302,7 +7302,7 @@ function viewRequestForms(){
   if(!isAdminRole()) return `<div class="panel"><div class="empty">この画面は社長・本部のみ見られます</div></div>`;
   if(!D.reqForms&&!D.reqFormsReq_){ D.reqFormsReq_=true; setTimeout(()=>{ loadRequestForms_().finally(()=>{ D.reqFormsReq_=false; }); },0); }
   const L=D.reqForms||{ loading:true, tokens:{}, errs:{} };
-  let h=`<div class="panel"><div class="panel-head"><div><h3>申請フォームURL</h3><div class="sub">申請フォームの入口を、ここに集めています（ログイン不要のURL・ポータルにログインして使う画面・Slackのフォーム）。現場に渡すURLを、ここから確認・コピーできます。送っただけでは何も変わらず、本部が確認（承認）してから反映されます。</div></div>
+  let h=`<div class="panel"><div class="panel-head"><div><h3>申請フォームURL</h3><div class="sub">申請フォームの入口を、ここに集めています（ログイン不要のURL・ログインして使う画面とURL・Slackのフォーム）。現場に渡すURLを、ここから確認・コピーできます。送っただけでは何も変わらず、本部が確認（承認）してから反映されます。</div></div>
     <div><button class="icon-btn" onclick="App.reqFormsReload()">↻ 更新</button></div></div>`;
   const shown=REQFORMS_.filter(reqFormMatch_);
   h+=reqFormsSearchBar_()+`<div class="mut" style="font-size:12px;margin:2px 0">${shown.length} 件${(D.reqFormsQ||D.reqFormsCat)?`（全 ${REQFORMS_.length} 件のうち）`:''}</div>`;
@@ -7330,7 +7330,7 @@ function viewRequestForms(){
         <button class="icon-btn" onclick="App.reqFormRotate('${f.key}')" title="漏れた・配り直したい時。古いURLは即座に使えなくなります">URLを作り直す</button></div>`:`<div class="mut">URLがまだありません</div>`))}
     </div>`;
   });
-  h+=`<div class="mut" style="font-size:11px;margin-top:6px">※URLを知っている人は誰でも申請できますが、申請は「承認待ち」で入るだけです。URLが外部に漏れた場合は「URLを作り直す」で古いURLを無効にできます。</div></div>`;
+  h+=`<div class="mut" style="font-size:11px;margin-top:6px">※「ログイン不要」のURLは、知っている人は誰でも申請できます（仕入れ移動と経費のURLは、ログインした人だけが申請できます）。どの申請も「承認待ち」などで入るだけです。URLが外部に漏れた場合は「URLを作り直す」で古いURLを無効にできます。</div></div>`;
   return h;
 }
 /* ---- 申請履歴（2026-10-05・社長/本部のみ）----
@@ -9936,7 +9936,7 @@ function ctAdminLinkHtml_(m){
   if(l.err) return `<div class="empty" style="color:#b5502f">${esc(l.err)}</div>`;
   const url=l.token?(location.origin+location.pathname+'?transferForm='+l.token):'';
   return `
-    ${url?`<div><label style="font-size:12px;color:#8c8375">現在の公開リンク（現場のスマホ等にこのURLを共有してください）</label>
+    ${url?`<div><label style="font-size:12px;color:#8c8375">現在の申請リンク（現場のスマホ等に共有してください。申請にはログインが必要です）</label>
       <div style="display:flex;gap:6px;margin-top:4px"><input id="ct-link-url" readonly value="${esc(url)}" style="flex:1" onclick="this.select()"><button class="icon-btn" onclick="App.ctLinkCopy()">📋 コピー</button></div>
       ${l.createdAt?`<div style="font-size:11px;color:#8c8375;margin-top:4px">発行日時: ${esc(fmtJst_(l.createdAt))}</div>`:''}
     </div>`:`<div class="empty">まだ公開リンクが発行されていません</div>`}

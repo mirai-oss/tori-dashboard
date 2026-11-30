@@ -1868,3 +1868,5 @@ LARK_WEBHOOK=<hook> IMAGE_URL=<releaseURL> node scripts/lark-report.mjs send
 - 2026-12-01（担当F・社長依頼）仕入れ移動の申請フォーム: 申請はログイン必須・申請者はログイン中の本人（transfer-form.html）。古い形の ?transferForm= は新しいフォームへ移す（app.js・v294）。
 
 - 2026-12-01（担当F・社長依頼）経費の公開フォーム: ログイン必須・社員のみ・申請者はログイン中の本人（expense-form.html）。
+
+- 2026-12-01（担当F・社長依頼）申請フォームURLの説明を、仕入れ移動と経費のログイン必須・本人名・社員のみに合わせた（app.js 文言のみ・v295）。
