@@ -1489,6 +1489,18 @@ function allStores(){
   Object.keys(inData).forEach(n=>{ if(!list.includes(n)) list.push(n); });
   return list.length?list:order.slice();
 }
+// 2026-12-01: 仕入れ移動で選べるのは直営店とグループ運営の店舗だけ。他社委託の店舗（と別名）を外す。取れないときは今までどおり
+async function loadGroupRun_(){
+  try{
+    const r=await fetch(SSO_SUPA_URL+'/rest/v1/store_directory_v?select=name,group_run,aliases',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+SSO_SUPA_KEY } });
+    if(!r.ok) return;
+    const rows=await r.json(); const keep=new Set(), out=new Set();
+    rows.forEach(s=>{ const names=[s.name].concat((s.aliases||[]).map(a=>a.alias)); names.forEach(n=>(s.group_run?keep:out).add(n)); });
+    keep.forEach(n=>out.delete(n));
+    D.ctExcluded=out;
+  }catch(e){}
+}
+function ctStoreList_(list){ return D.ctExcluded?list.filter(n=>!D.ctExcluded.has(n)):list; }
 function scopeStores(){
   const acc=S.auth&&S.auth.account; const all=allStores();
   if(!acc) return all;
@@ -7194,8 +7206,8 @@ function reqEditModal(){
     const rows=(f.rows&&f.rows.length?f.rows:[{name:'',qty:''}]);
     body=`<div class="form-grid">
       <div><label>移動日</label><input type="date" value="${esc(f.date||'')}" oninput="App.reqEditField('date',this.value)"></div>
-      <div><label>移動元店舗</label><select oninput="App.reqEditField('from',this.value)">${[...new Set([f.from].concat(stores))].filter(Boolean).map(x=>`<option ${f.from===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
-      <div><label>移動先店舗</label><select oninput="App.reqEditField('to',this.value)">${[...new Set([f.to].concat(stores))].filter(Boolean).map(x=>`<option ${f.to===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+      <div><label>移動元店舗</label><select oninput="App.reqEditField('from',this.value)">${[...new Set([f.from].concat(ctStoreList_(stores)))].filter(Boolean).map(x=>`<option ${f.from===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+      <div><label>移動先店舗</label><select oninput="App.reqEditField('to',this.value)">${[...new Set([f.to].concat(ctStoreList_(stores)))].filter(Boolean).map(x=>`<option ${f.to===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
       ${staffOpts}</div>
       <div style="margin-top:10px"><label style="font-size:12px;color:#8c8375">商品（金額は品目マスタの単価×数量で自動計算されます）</label>
         ${rows.map((r,i)=>`<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><select style="flex:1" oninput="App.reqEditRow(${i},'name',this.value)"><option value="">商品を選ぶ</option>${items.map(it=>`<option ${r.name===it.name?'selected':''}>${esc(it.name)}</option>`).join('')}</select>
@@ -9820,7 +9832,7 @@ function viewTransferForm(){
  * （S.modal.rowsに保持）。 */
 function costTransferModal(){
   const m=S.modal;
-  const stores=scopeStores();
+  const stores=ctStoreList_(scopeStores());
   const todayStr=(()=>{ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); })();
   const dateV=m.date||todayStr;
   const fromSt=m.fromStore&&stores.includes(m.fromStore)?m.fromStore:stores[0];
@@ -10538,7 +10550,7 @@ window.App = {
         S.modal=Object.assign({},S.modal,{ loading:false, status:q.status, entryId:q.entry_id||'', f:{ store:q.store_name, date:q.work_date, kind:q.kind, amount:q.amount, headcount:q.headcount==null?'':q.headcount, note:q.note||'', requesterName:q.requester_name||'' } });
       } else {
         const [g,im]=await Promise.all([reqFormRpc_('cost_transfer_request_get',{ p_id:id }),
-          fetch(SSO_SUPA_URL+'/rest/v1/cost_transfer_items_v?select=name,unit_price',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+SSO_SUPA_KEY } }).then(r=>r.json())]);
+          fetch(SSO_SUPA_URL+'/rest/v1/cost_transfer_items_v?select=name,unit_price',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+SSO_SUPA_KEY } }).then(r=>r.json()), loadGroupRun_()]);
         const q=Array.isArray(g)?g[0]:g;
         if(!q) throw new Error('申請が見つかりません');
         if(q.status!=='pending') throw new Error('承認待ちの申請だけ修正できます');
@@ -11254,6 +11266,7 @@ window.App = {
     S.modal=Object.assign({}, keep, {type:'costTransfer', loading:true}); render();
     fetchStaffDir_().then(r=>{ if(r&&S.modal&&S.modal.type==='costTransfer'&&!S.modal.loading) render(); });   // 名簿は裏で取得（取れたら申請者欄が出る）
     try{
+      await loadGroupRun_();
       const d=await ctApi_('costTransferList',{});
       if(!S.modal||S.modal.type!=='costTransfer') return; // 取得中にモーダルが閉じられていたら何もしない
       S.modal=Object.assign({}, S.modal, {rows:d.ok?d.rows:[], loading:false, err:d.ok?'':(d.error||'取得に失敗しました')});
@@ -11269,7 +11282,7 @@ window.App = {
     // 移動元＝移動先になる場合は、もう一方を別の店舗に明示的に切り替えて画面にも反映する
     // （再描画時に黙って別の店舗へ戻って見えるのを防ぐ）
     if(field==='fromStore'||field==='toStore'){
-      const stores=scopeStores();
+      const stores=ctStoreList_(scopeStores());
       const from=m.fromStore&&stores.includes(m.fromStore)?m.fromStore:stores[0];
       const to=m.toStore&&stores.includes(m.toStore)&&m.toStore!==from?m.toStore:(stores.find(x=>x!==from)||stores[0]);
       m.fromStore=from; m.toStore=to;

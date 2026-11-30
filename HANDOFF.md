@@ -1870,3 +1870,5 @@ LARK_WEBHOOK=<hook> IMAGE_URL=<releaseURL> node scripts/lark-report.mjs send
 - 2026-12-01（担当F・社長依頼）経費の公開フォーム: ログイン必須・社員のみ・申請者はログイン中の本人（expense-form.html）。
 
 - 2026-12-01（担当F・社長依頼）申請フォームURLの説明を、仕入れ移動と経費のログイン必須・本人名・社員のみに合わせた（app.js 文言のみ・v295）。
+
+- 2026-12-01（担当F・社長依頼）仕入れ移動で選べる店舗を直営店＋グループ運営店舗に（transfer-form.html・app.js の直接登録と申請の修正・v296）。

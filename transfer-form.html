@@ -136,12 +136,12 @@ async function send(){
   const H={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
   try{
     const [sr,ir,st]=await Promise.all([
-      fetch(SUPA_URL+"/rest/v1/store_directory_v?select=name,is_active",{headers:H}).then(r=>r.ok?r.json():Promise.reject(new Error("店舗一覧の取得に失敗しました"))),
+      fetch(SUPA_URL+"/rest/v1/store_directory_v?select=name,is_active,group_run",{headers:H}).then(r=>r.ok?r.json():Promise.reject(new Error("店舗一覧の取得に失敗しました"))),
       fetch(SUPA_URL+"/rest/v1/cost_transfer_items_v?select=name,unit_price",{headers:H}).then(r=>r.ok?r.json():Promise.reject(new Error("商品一覧の取得に失敗しました"))),
       post("cost-transfer-submit",{token:TOKEN,action:"me"})]);
     if(st.code==="login_required"){showLogin();return}
     if(!st.ok)throw new Error(st.error==="unauthorized"?"このURLは無効です（再発行された可能性があります）。本部に確認してください":(st.error||"読み込みに失敗しました"));
-    stores=(sr||[]).filter(s=>s.is_active).map(s=>s.name);
+    stores=(sr||[]).filter(s=>s.is_active&&s.group_run).map(s=>s.name); // 直営店とグループ運営の店舗だけ
     items=(ir||[]).map(i=>({name:i.name,unitPrice:Number(i.unit_price)||0}));
     me=st.me;
     if(!me)throw new Error("読み込みに失敗しました。画面を開き直してください");
