@@ -47,11 +47,37 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;"
 const todayJst=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
 const norm=x=>String(x||"").normalize("NFKC").replace(/[\s　]+/g,"").toLowerCase();
 const yen=n=>"¥"+Math.round(n||0).toLocaleString("ja-JP");
-async function post(payload){
-  const r=await fetch(SUPA_URL+"/functions/v1/form-submit",{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY,"Content-Type":"application/json"},body:JSON.stringify(Object.assign({form:FORM,token:TOKEN},payload))});
+// 2026-12-01: 経費申請は管理システムにログインした社員だけ（申請者はログイン中の本人）。ログインはポータルと共通
+const LS_KEY="nsportal_session_v1";
+const LOGIN_URL="https://mirai-oss.github.io/ns-portal/portal.html?open=expenses";
+const sess={get:()=>{try{return JSON.parse(localStorage.getItem(LS_KEY))}catch(e){return null}},set:v=>localStorage.setItem(LS_KEY,JSON.stringify(v))};
+async function refresh(){
+  const s=sess.get(); if(!s||!s.rt)return false;
+  const r=await fetch(SUPA_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:SUPA_KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:s.rt})});
+  if(!r.ok)return false;
+  const j=await r.json(); sess.set({at:j.access_token,rt:j.refresh_token,uid:j.user&&j.user.id}); return true;
+}
+const NEED_LOGIN={ok:false,code:"login_required",error:"ログインしてから申請してください"};
+async function post(payload,retried){
+  const s=sess.get();
+  if(!s||!s.at)return NEED_LOGIN;
+  const r=await fetch(SUPA_URL+"/functions/v1/form-submit",{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+s.at,"Content-Type":"application/json"},body:JSON.stringify(Object.assign({form:FORM,token:TOKEN},payload))});
+  // ログインの期限切れ（入口で断られる場合も含む）は、1回だけ更新してやり直す
+  if(r.status===401&&!retried){
+    const peek=await r.clone().json().catch(()=>null);
+    if(!(peek&&peek.error==="unauthorized")){
+      if(await refresh())return post(payload,true);
+      return NEED_LOGIN;
+    }
+  }
   let b=null;try{b=await r.json()}catch(e){}
   if(!b)throw new Error("通信に失敗しました（HTTP "+r.status+"）。写真が多い・大きい場合は枚数を減らしてください");
+  if(r.status===401&&!b.error)return NEED_LOGIN;
   return b;
+}
+function showLogin(){
+  $("app").innerHTML=`<h1>🧾 経費申請</h1><p class="sub">申請するには、管理システムへのログインが必要です（社員のみ）。<br>ログインしたあと、このURLをもう一度開くか、管理システムの「経費申請」から申請してください。</p>
+  <p><a href="${LOGIN_URL}" target="_top" style="color:inherit;font-weight:700">ログインする</a></p>`;
 }
 // 写真を縮小してJPEGにする（スマホの写真は重いので、長辺1400pxに小さくしてから送る）
 function readData(file){return new Promise((res,rej)=>{const fr=new FileReader();fr.onerror=()=>rej(new Error("ファイルを読み込めませんでした"));fr.onload=()=>res(fr.result);fr.readAsDataURL(file)})}
@@ -65,22 +91,13 @@ function photoWidget(id,list,onChange){
   $(id+"-in").onchange=async e=>{for(const f of [...e.target.files]){if(list.length>=4)break;try{list.push(await shrink(f))}catch(x){alert(x.message)}}e.target.value="";draw();onChange&&onChange()};draw();
 }
 const photoHtml=(id,label)=>`<label class="photobtn">📷 ${label}<input type="file" accept="image/*,application/pdf,.pdf,.xlsx,.xls,.docx,.doc" id="${id}-in" multiple></label><div class="ph" id="${id}-list"></div>`;
-let staff=[],pickId="";
-function pickerHtml(){return `<label>申請者（あなたの名前を入力して検索）</label><input id="f-q" placeholder="例: 山田" autocomplete="off">
-  <select id="f-cand" class="cand" size="4" style="display:none"></select><div class="pick" id="f-pick"></div>`}
-function pickerInit(){
-  const draw=()=>{const q=norm($("f-q").value),box=$("f-cand");
-    if(!q){box.style.display="none";box.innerHTML="";return}
-    const list=staff.filter(m=>norm(m.name).includes(q)).slice(0,50);
-    box.style.display="";box.size=Math.max(2,Math.min(6,list.length||2));
-    box.innerHTML=list.length?list.map(m=>`<option value="${esc(m.id)}" ${m.id===pickId?"selected":""}>${esc(m.name)}</option>`).join(""):`<option disabled>見つかりません</option>`};
-  $("f-q").oninput=()=>{pickId="";$("f-pick").textContent="";draw()};
-  $("f-cand").onchange=()=>{const v=$("f-cand").value;if(!v)return;pickId=v;const m=staff.find(x=>x.id===v);$("f-pick").textContent=m?"✔ 選択中: "+m.name:""};
-}
+// 申請者はログイン中の本人（選べない）
+let me=null;
+function requesterHtml(){return `<label>申請者（ログイン中のアカウント）</label><input id="f-requester" value="${esc(me.name)}" readonly style="opacity:.8">`}
 const bad=m=>m==="unauthorized"?"このURLは無効です（再発行された可能性があります）。本部に確認してください":m;
 let stores=[],cats=[],photos=[];
 function render(){
-  pickId="";photos=[];
+  photos=[];
   $("app").innerHTML=`<h1>🧾 経費申請</h1>
   <p class="sub">立て替えた経費を入力して送信してください。送信後は承認者が確認します。</p>
   <label>金額（円）</label><input type="number" id="f-amt" inputmode="numeric" placeholder="例 3200">
@@ -89,10 +106,10 @@ function render(){
   <label>店舗</label><select id="f-store"><option value="">（選んでください）</option>${stores.map(s=>`<option>${esc(s)}</option>`).join("")}</select>
   <label>科目</label><select id="f-cat">${cats.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
   <label>レシート・領収書（写真・PDF）</label>${photoHtml("ph","写真・PDFなどを選ぶ（4つまで）")}
-  ${pickerHtml()}
+  ${requesterHtml()}
   <label>備考（任意）</label><textarea id="f-note" maxlength="200"></textarea>
   <div class="msg err" id="f-msg"></div><button id="f-send">送信</button>`;
-  pickerInit();photoWidget("ph",photos);$("f-send").onclick=send;
+  photoWidget("ph",photos);$("f-send").onclick=send;
 }
 async function send(){
   const g=id=>$(id).value.trim(),m=$("f-msg");m.textContent="";
@@ -101,13 +118,13 @@ async function send(){
   if(!purpose){m.textContent="何に使ったか入力してください";return}
   if(!store){m.textContent="店舗を選んでください";return}
   if(!date){m.textContent="利用日を選んでください";return}
-  if(!pickId){m.textContent="申請者を検索して、一覧から選んでください";return}
   if(!photos.length&&!confirm("レシートの写真がありません。このまま送りますか？"))return;
-  const who=(staff.find(x=>x.id===pickId)||{}).name||"";
+  const who=me.name;
   if(!confirm(`${yen(amount)}／${purpose}\n${store}／${date.replace(/-/g,"/")}\n申請者: ${who}\nこの内容で送信します。よろしいですか？`))return;
   const b=$("f-send");b.disabled=true;b.textContent="送信中…";
   try{
-    const res=await post({store,date,amount,purpose,categoryId:g("f-cat"),memo:g("f-note"),requesterId:pickId,photos});
+    const res=await post({store,date,amount,purpose,categoryId:g("f-cat"),memo:g("f-note"),photos});
+    if(res.code==="login_required"){showLogin();return}
     if(!res.ok)throw new Error(bad(res.error||"送信に失敗しました"));
     $("app").innerHTML=`<div class="done"><b>✅ 送信しました</b><p class="sub" style="margin:0 0 6px">${yen(amount)}／${esc(purpose)} を申請しました。<br>承認者が確認します。</p><button id="f-again" class="ghost">続けてもう1件申請する</button></div>`;
     $("f-again").onclick=render;
@@ -115,8 +132,8 @@ async function send(){
 }
 (async()=>{
   if(!TOKEN){$("app").innerHTML=`<h1>🧾 経費申請</h1><p class="sub">このURLでは開けません。本部から受け取ったURLをそのまま開いてください。</p>`;return}
-  try{const o=await post({action:"options"});if(!o.ok)throw new Error(bad(o.error||"読み込みに失敗しました"));
-    stores=o.stores||[];staff=o.staff||[];cats=o.categories||[];render();
+  try{const o=await post({action:"options"});if(o.code==="login_required"){showLogin();return}if(!o.ok)throw new Error(bad(o.error||"読み込みに失敗しました"));
+    stores=o.stores||[];cats=o.categories||[];me=o.me;if(!me)throw new Error("読み込みに失敗しました。画面を開き直してください");render();
   }catch(e){$("app").innerHTML=`<h1>🧾 経費申請</h1><p class="sub" style="color:var(--err)">${esc(e.message)}</p>`}
 })();
 </script>

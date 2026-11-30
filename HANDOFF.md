@@ -1866,3 +1866,5 @@ LARK_WEBHOOK=<hook> IMAGE_URL=<releaseURL> node scripts/lark-report.mjs send
 - `mirai-oss/NStyle-AI` — AIエージェントチームの運用手順書（`ai-agent-team/workflows/lark_report_operation.md` に日報運用）
 
 - 2026-12-01（担当F・社長依頼）仕入れ移動の申請フォーム: 申請はログイン必須・申請者はログイン中の本人（transfer-form.html）。古い形の ?transferForm= は新しいフォームへ移す（app.js・v294）。
+
+- 2026-12-01（担当F・社長依頼）経費の公開フォーム: ログイン必須・社員のみ・申請者はログイン中の本人（expense-form.html）。
