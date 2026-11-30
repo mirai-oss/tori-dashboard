@@ -32,11 +32,21 @@ const pct = (v, d = 1) => (num(v) === null ? '—' : (num(v) * 100).toFixed(d) +
 const yenS = (n) => (num(n) === null ? '—' : '¥' + Math.round(num(n)).toLocaleString('ja-JP'));
 const cnt = (n) => (num(n) === null ? '—' : Math.round(num(n)).toLocaleString('ja-JP'));
 
+// データの読み取りは、一時的な失敗（時間切れなど）に備えて最大 2 回までやり直す（2026-11-30）。ここは読み取りだけで、Slack への送信はやり直さない。
+const RETRY_WAIT_MS = Number(process.env.REPORT_RETRY_WAIT_MS || 20000);
 async function api(body) {
-  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-notify-secret': SECRET }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.ok) throw new Error(`daily-report-card ${body.action} 失敗: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
-  return j;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-notify-secret': SECRET }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(`daily-report-card ${body.action} 失敗: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
+      return j;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+      log(`データ取得に失敗（${attempt}/3）。${RETRY_WAIT_MS / 1000}秒後にやり直します: ${e.message}`);
+      await new Promise((res) => setTimeout(res, RETRY_WAIT_MS));
+    }
+  }
 }
 
 // ---------- 行モデル（計算は作らない。VM のキーを選ぶ・null 化ルールは店舗別日報(normalize)と同じ） ----------
