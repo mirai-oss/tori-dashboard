@@ -12038,6 +12038,8 @@ window.App = {
   // そのまま維持し、取得元だけSupabaseへ差し替える（初回アクセスも数百ms程度まで短縮される見込み）。
   try{
     const tq=new URLSearchParams(location.search).get('transferForm');
+    // 2026-12-01: 申請はログイン必須（申請者は本人）になったため、古い形のURLは新しいフォームへ移す
+    if(tq){ location.replace('transfer-form.html?k='+encodeURIComponent(tq)); return; }
     if(tq){
       const cacheKey='ctf_cache_v1_'+tq;
       let cached=null;

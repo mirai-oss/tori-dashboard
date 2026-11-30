@@ -43,26 +43,40 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;"
 const todayJst=()=>new Date(Date.now()+9*3600e3).toISOString().slice(0,10);
 const norm=x=>String(x||"").normalize("NFKC").replace(/[\s　]+/g,"").toLowerCase();
 const yen=n=>"¥"+Math.round(n||0).toLocaleString("ja-JP");
-async function post(fn,payload){
-  const r=await fetch(SUPA_URL+"/functions/v1/"+fn,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY,"Content-Type":"application/json"},body:JSON.stringify(payload)});
+// 2026-12-01: 申請は管理システムにログインした人だけ（申請者はログイン中の本人）。ログインはポータルと共通
+const LS_KEY="nsportal_session_v1";
+const LOGIN_URL="https://mirai-oss.github.io/ns-portal/portal.html?open=transfer-request";
+const sess={get:()=>{try{return JSON.parse(localStorage.getItem(LS_KEY))}catch(e){return null}},set:v=>localStorage.setItem(LS_KEY,JSON.stringify(v))};
+async function refresh(){
+  const s=sess.get(); if(!s||!s.rt)return false;
+  const r=await fetch(SUPA_URL+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:SUPA_KEY,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:s.rt})});
+  if(!r.ok)return false;
+  const j=await r.json(); sess.set({at:j.access_token,rt:j.refresh_token,uid:j.user&&j.user.id}); return true;
+}
+async function post(fn,payload,retried){
+  const s=sess.get();
+  if(!s||!s.at)return {ok:false,code:"login_required",error:"ログインしてから申請してください"};
+  const r=await fetch(SUPA_URL+"/functions/v1/"+fn,{method:"POST",headers:{apikey:SUPA_KEY,Authorization:"Bearer "+s.at,"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  // ログインの期限切れ（入口で断られる場合も含む）は、1回だけ更新してやり直す
+  if(r.status===401&&!retried){
+    const peek=await r.clone().json().catch(()=>null);
+    if(!(peek&&peek.error==="unauthorized")){
+      if(await refresh())return post(fn,payload,true);
+      return {ok:false,code:"login_required",error:"ログインしてから申請してください"};
+    }
+  }
   let b=null;try{b=await r.json()}catch(e){}
   if(!b)throw new Error("通信に失敗しました（HTTP "+r.status+"）");
+  if(r.status===401&&!b.error)return {ok:false,code:"login_required",error:"ログインしてから申請してください"};
   return b;
 }
-// 申請者の検索（退職申請フォームと同じ：名前の一部を入力→一覧から選ぶ）
-let staff=[],pickId="";
-function pickerHtml(){return `<label>申請者（あなたの名前を入力して検索）</label><input id="f-q" placeholder="例: 山田" autocomplete="off">
-  <select id="f-cand" class="cand" size="4" style="display:none"></select><div class="pick" id="f-pick"></div>`}
-function pickerInit(){
-  const draw=()=>{const q=norm($("f-q").value),box=$("f-cand");
-    if(!q){box.style.display="none";box.innerHTML="";return}
-    const list=staff.filter(m=>norm(m.name).includes(q)).slice(0,50);
-    box.style.display="";box.size=Math.max(2,Math.min(6,list.length||2));
-    box.innerHTML=list.length?list.map(m=>`<option value="${esc(m.id)}" ${m.id===pickId?"selected":""}>${esc(m.name)}</option>`).join(""):`<option disabled>見つかりません</option>`};
-  $("f-q").oninput=()=>{pickId="";$("f-pick").textContent="";draw()};
-  $("f-cand").onchange=()=>{const v=$("f-cand").value;if(!v)return;pickId=v;const m=staff.find(x=>x.id===v);$("f-pick").textContent=m?"✔ 選択中: "+m.name:""};
+function showLogin(){
+  $("app").innerHTML=`<h1>🔀 仕入れ移動の申請</h1><p class="sub">申請するには、管理システムへのログインが必要です。<br>申請者には、ログインした人の名前が自動で入ります。</p>
+  <p><a href="${LOGIN_URL}" target="_top" style="color:inherit;font-weight:700">ログインして申請する</a></p>`;
 }
-
+// 申請者はログイン中の本人（選べない）
+let me=null;
+function requesterHtml(){return `<label>申請者（ログイン中のアカウント）</label><input id="f-requester" value="${esc(me.name)}" readonly style="opacity:.8">`}
 let stores=[],items=[],rows=[{name:"",qty:""}];
 const price=n=>(items.find(i=>i.name===n)||{}).unitPrice||0;
 function totalOf(){return rows.reduce((t,r)=>t+(r.name&&Number(r.qty)>0?Math.round(price(r.name)*Number(r.qty)):0),0)}
@@ -79,7 +93,7 @@ function bindRows(){
 }
 function sync(i){const r=rows[i],s=$("sub-"+i);if(s)s.textContent=r.name&&Number(r.qty)>0?yen(price(r.name)*Number(r.qty)):"";$("total").textContent=yen(totalOf())}
 function render(){
-  pickId="";rows=[{name:"",qty:""}];
+  rows=[{name:"",qty:""}];
   $("app").innerHTML=`<h1>🔀 仕入れ移動の申請</h1>
   <p class="sub">店舗間で移動した商品を入力して送信してください。同じ店舗間なら、商品を何件でも追加できます。送信後は本部が確認してからPLに反映されます（送っただけでは何も変わりません）。</p>
   <label>移動日</label><input type="date" id="f-date" value="${todayJst()}">
@@ -88,11 +102,11 @@ function render(){
   <label>商品</label><div id="rows">${rowsHtml()}</div>
   <button id="f-add" class="ghost" style="margin-top:10px">＋ 商品を追加</button>
   <div class="total">合計（目安） <span id="total">¥0</span></div>
-  ${pickerHtml()}
+  ${requesterHtml()}
   <label>メモ（任意）</label><textarea id="f-note" maxlength="300" placeholder="例: 週末の仕込み用"></textarea>
   <div class="msg err" id="f-msg"></div>
   <button id="f-send">送信</button>`;
-  bindRows();pickerInit();
+  bindRows();
   $("f-add").onclick=()=>{rows.push({name:"",qty:""});$("rows").innerHTML=rowsHtml();bindRows()};
   $("f-send").onclick=send;
 }
@@ -105,12 +119,12 @@ async function send(){
   const list=rows.filter(r=>r.name&&Number(r.qty)>0).map(r=>({name:r.name,qty:Number(r.qty)}));
   if(!list.length){m.textContent="商品と数量を1つ以上入力してください";return}
   if(rows.some(r=>(r.name&&!(Number(r.qty)>0))||(!r.name&&Number(r.qty)>0))){m.textContent="商品と数量はセットで入力してください（空の行は × で消せます）";return}
-  if(!pickId){m.textContent="申請者を検索して、一覧から選んでください";return}
-  const who=(staff.find(x=>x.id===pickId)||{}).name||"";
+  const who=me.name;
   if(!confirm(`${from} → ${to}（${date.replace(/-/g,"/")}）\n商品 ${list.length}件／合計 ${yen(totalOf())}\n申請者: ${who}\nこの内容で送信します。よろしいですか？`))return;
   const b=$("f-send");b.disabled=true;b.textContent="送信中…";
   try{
-    const res=await post("cost-transfer-submit",{token:TOKEN,date,fromStore:from,toStore:to,items:list,note,requesterId:pickId});
+    const res=await post("cost-transfer-submit",{token:TOKEN,date,fromStore:from,toStore:to,items:list,note});
+    if(res.code==="login_required"){showLogin();return}
     if(!res.ok)throw new Error(res.error==="unauthorized"?"このURLは無効です（再発行された可能性があります）。本部に確認してください":(res.error||"送信に失敗しました"));
     $("app").innerHTML=`<div class="done"><b>✅ 送信しました</b><p class="sub" style="margin:0 0 6px">${esc(from)} → ${esc(to)}（${list.length}件・${yen(res.total)}）を本部へ送りました。<br>本部が確認してからPLに反映されます。</p>
       <button id="f-again" class="ghost">続けてもう1件申請する</button></div>`;
@@ -124,11 +138,13 @@ async function send(){
     const [sr,ir,st]=await Promise.all([
       fetch(SUPA_URL+"/rest/v1/store_directory_v?select=name,is_active",{headers:H}).then(r=>r.ok?r.json():Promise.reject(new Error("店舗一覧の取得に失敗しました"))),
       fetch(SUPA_URL+"/rest/v1/cost_transfer_items_v?select=name,unit_price",{headers:H}).then(r=>r.ok?r.json():Promise.reject(new Error("商品一覧の取得に失敗しました"))),
-      post("cost-transfer-submit",{token:TOKEN,action:"staff"})]);
+      post("cost-transfer-submit",{token:TOKEN,action:"me"})]);
+    if(st.code==="login_required"){showLogin();return}
     if(!st.ok)throw new Error(st.error==="unauthorized"?"このURLは無効です（再発行された可能性があります）。本部に確認してください":(st.error||"読み込みに失敗しました"));
     stores=(sr||[]).filter(s=>s.is_active).map(s=>s.name);
     items=(ir||[]).map(i=>({name:i.name,unitPrice:Number(i.unit_price)||0}));
-    staff=st.staff||[];
+    me=st.me;
+    if(!me)throw new Error("読み込みに失敗しました。画面を開き直してください");
     if(!items.length){$("app").innerHTML=`<h1>🔀 仕入れ移動の申請</h1><p class="sub" style="color:var(--err)">選べる商品がまだ登録されていません。本部に連絡してください。</p>`;return}
     render();
   }catch(e){$("app").innerHTML=`<h1>🔀 仕入れ移動の申請</h1><p class="sub" style="color:var(--err)">${esc(e.message)}</p>`}
