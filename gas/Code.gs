@@ -4609,7 +4609,7 @@ function reportDataBQ(p) {
   var tot = bqRows_(totSql);
   if (!tot || tot.length < 2) return { ok: false, error: 'BigQueryクエリ失敗' };
   var prev = prevSql ? bqRows_(prevSql) : null, cum = bqRows_(cumSql), cumPrev = bqRows_(cumPrevSql);
-  var byStore = bqRows_(byStoreSql), byStorePrev = bqRows_(byStorePrevSql);
+  var byStore = bqRows_(byStoreSql), byStorePrev = byStorePrevSql ? bqRows_(byStorePrevSql) : null;
 
   var sales = Number(tot[1][0] || 0), guests = Number(tot[1][1] || 0);
   var cogsV = Number(tot[1][2] || 0), laborV = Number(tot[1][3] || 0);
