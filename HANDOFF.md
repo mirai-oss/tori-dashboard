@@ -1874,3 +1874,4 @@ LARK_WEBHOOK=<hook> IMAGE_URL=<releaseURL> node scripts/lark-report.mjs send
 - 2026-12-01（担当F・社長依頼）仕入れ移動で選べる店舗を直営店＋グループ運営店舗に（transfer-form.html・app.js の直接登録と申請の修正・v296）。
 
 - 2026-12-01（担当F・社長依頼）全店舗日報: 売上が届いていない店を「休業」と書かず「売上未取込」と知らせる（scripts/all-stores-report-card.mjs のみ）。
+- 2026-12-01（担当C・社長承認）入金取込の取り違え防止（gas/Code.gs・**GASの貼り替えが必要・本番未反映**）: `importDeposits` に、取り込む CSV の入金が「別の店舗」にすでに2件以上ある（日付・金額・残高が同じ）ときは何も書かずに止める `depositCrossStoreGuard_`/`depositCrossStoreHits_` を追加（実例: 新横浜の CSV を川崎で取り込み23行が混入）。残高の無い行は対象外。実データで、新横浜CSV→川崎は23件ヒットで停止、新横浜→新横浜・川崎→川崎は0件で通過を確認。反映後の `?action=ping` の `ver` は `...a7pg-lde1-dxg1`。戻し方: 1つ前の Code.gs に戻す。
