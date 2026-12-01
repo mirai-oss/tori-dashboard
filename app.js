@@ -4939,7 +4939,7 @@ function viewDeposit(){
   let h=`
   <div class="ctrl-bar no-print">
     ${ymSelect('depMonth', y, m)}
-    ${canUse('depositImport')?`<button class="icon-btn primary" onclick="App.openDepositImport()">⬆ 口座CSVを取込</button>`:''}
+    ${canUse('depositImport')?(DEP_MANUAL_IMPORT_STOPPED?`<span class="mut" style="font-size:11.5px" title="${esc(DEP_MANUAL_IMPORT_STOPPED_MSG)}">口座CSVの手動取込は停止しました（自動取込に一本化）</span>`:`<button class="icon-btn primary" onclick="App.openDepositImport()">⬆ 口座CSVを取込</button>`):''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/store-accounts.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">🏦 店舗の口座を確認</a>`:''}
     <span class="period-label">現金売上（入金予定）と ATM入金の照合 ／ ${esc(scopeLabel)}</span>
   </div>`+storeSegHtml();
@@ -9182,6 +9182,10 @@ function depNoteModal(){
  * 銀行の入出金明細CSVを選ぶ→入金行(入金額>0)を抽出してプレビュー→取込実行で
  * GAS経由で 売上DBスプレッドシートの入金DB と ダッシュボードの入金DB の両方に追記する。
  * 店舗はプルダウンで選んだ1店舗に紐付け（口座＝店舗単位のため）。重複行はサーバー側でスキップ。 */
+// 2026-12-01 社長決定: 口座CSVの手動取込は停止（店舗を選び間違えると別の店舗の入金が二重に入る事故が起きたため）。
+// 入金は自動取込（GMO=毎日15:00取得→15:10送信／PayPay=毎日の取込）に一本化。戻すときは false にして公開（緊急用・通常は戻さない）。
+const DEP_MANUAL_IMPORT_STOPPED=true;
+const DEP_MANUAL_IMPORT_STOPPED_MSG='口座CSVの手動取込は停止しました。入金は自動で取り込まれます（取り込めていない入金があるときは本部へ）';
 let DEP_IMPORT={rows:[],file:''};
 function depImportModal(){
   const stores=scopeStores();
@@ -10927,7 +10931,7 @@ window.App = {
       S.modal=null; toast(note?'備考を保存しました':'備考を削除しました'); fetchDataFast();
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
-  openDepositImport(){ if(!requireFeature('depositImport'))return; DEP_IMPORT={rows:[],file:''}; S.modal={type:'depImport'}; render(); },
+  openDepositImport(){ if(!requireFeature('depositImport'))return; if(DEP_MANUAL_IMPORT_STOPPED){ toast(DEP_MANUAL_IMPORT_STOPPED_MSG); return; } DEP_IMPORT={rows:[],file:''}; S.modal={type:'depImport'}; render(); },
   async depFileChosen(inp){
     const msg=$('dp-msg'); msg.textContent='';
     const f=inp.files&&inp.files[0]; if(!f) return;
