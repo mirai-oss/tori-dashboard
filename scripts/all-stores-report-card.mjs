@@ -49,6 +49,10 @@ async function api(body) {
   }
 }
 
+// 2026-12-01: 対象日の売上が未取込かどうか。休業の登録は仕組みに無いため、売上0だけでは「休業」と書かない。
+// 行が無い、または売上0なのに勤務（人件費）や仕入れがある日は、営業していて売上が届いていない（レジ締め忘れ・取り込み失敗）
+const salesMissing = (v) => !v.has_data || (!(num(v.sales_today) > 0) && (num(v.labor_today) > 0 || num(v.cogs_today) > 0));
+
 // ---------- 行モデル（計算は作らない。VM のキーを選ぶ・null 化ルールは店舗別日報(normalize)と同じ） ----------
 const GRADE = {
   excellent: { label: '優秀', cls: 'g-ex' }, normal: { label: '普通', cls: 'g-no' },
@@ -68,6 +72,7 @@ function dailyRow(s) {
   return {
     name: s.store_name, consigned: s.consigned, open,
     noData: !v.has_data && !(num(v.mtd_sales) > 0),   // 月内に一度も売上データが無い店は「休業」と区別する
+    missing: salesMissing(v),
     sales: open ? S : null,
     lunch: open && show ? (B.has_lunch ? num(B.lunch) : null) : null, dinner: open && show ? num(B.dinner) : null,
     budget: open ? num(v.budget_ratio_today) : null,
@@ -81,6 +86,7 @@ function dailyRow(s) {
 function monthlyRow(s) {
   const v = s.vm, m = s.mtd, S = num(v.mtd_sales);
   const open = S > 0;
+  const missingDay = salesMissing(v);   // 対象日の売上が未取込（累計はその日の分が足りない）
   let lr = num(v.mtd_labor_ratio), fr = num(v.mtd_food_cost_ratio), fl = num(v.mtd_fl_ratio);
   if (S > 0 && !(lr > 0)) lr = null;
   if (S > 0 && !(fr > 0)) fr = null;
@@ -88,7 +94,7 @@ function monthlyRow(s) {
   const lyOk = num(m.ly_days) > 0 && num(m.ly_sales) > 0;
   const lunch = num(m.lunch), dinner = num(m.dinner);
   return {
-    name: s.store_name, consigned: s.consigned, open, noData: !(S > 0),
+    name: s.store_name, consigned: s.consigned, open, noData: !(S > 0), missingDay,
     sales: open ? S : null,
     lunch: open && num(m.bd_bad_days) === 0 ? (lunch > 0 ? lunch : null) : null, dinner: open && num(m.bd_bad_days) === 0 ? dinner : null,
     budget: open ? num(v.mtd_budget_ratio) : null,
@@ -183,8 +189,8 @@ function valueLines(r) {
   return out;
 }
 function storeText(r, i) {
-  if (!r.open) return `${i + 1}. *${esc(r.name)}*　${r.noData ? '売上データなし' : '休業（売上なし）'}`;
-  return [`${i + 1}. *${esc(r.name)}*${r.grade ? `　${MARK[r.grade.cls]}${r.grade.label}` : ''}`, ...valueLines(r)].join('\n');
+  if (!r.open) return `${i + 1}. *${esc(r.name)}*　${r.missing ? '⏳ 売上未取込' : r.noData ? '売上データなし' : '売上なし（休業または未取込）'}`;
+  return [`${i + 1}. *${esc(r.name)}*${r.grade ? `　${MARK[r.grade.cls]}${r.grade.label}` : ''}${r.missingDay ? '　⏳ 当日分は未取込' : ''}`, ...valueLines(r)].join('\n');
 }
 function totalText(rows, kind) {
   const t = totalRow(rows);
@@ -204,8 +210,14 @@ function toBlocks(parts) {
   }
   return chunks.map((t) => ({ type: 'section', expand: true, text: { type: 'mrkdwn', text: t } }));
 }
+// 2026-12-01: 売上が未取込の店があるときは、見出しの下で知らせる（合計に含まれていないことが分かるように）
+function missingText(rows, kind) {
+  const list = rows.filter((r) => (kind === 'daily' ? r.missing : r.missingDay));
+  if (!list.length) return null;
+  return `⏳ *売上未取込 ${list.length}店舗*（${list.map((r) => esc(r.name)).join('・')}）\n${kind === 'daily' ? '下の合計に含まれていません' : '当日分が累計に含まれていません'}。レジ締めと取り込みを確認してください。`;
+}
 function reportParts(kind, rows, head) {
-  return [head, totalText(rows, kind), `*注目*\n${alertText(alerts(rows, kind))}`, '*店舗別*', ...rows.map(storeText)];
+  return [head, missingText(rows, kind), totalText(rows, kind), `*注目*\n${alertText(alerts(rows, kind))}`, '*店舗別*', ...rows.map(storeText)].filter(Boolean);
 }
 
 async function slackSend(body) {

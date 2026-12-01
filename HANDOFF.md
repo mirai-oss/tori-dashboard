@@ -1872,3 +1872,5 @@ LARK_WEBHOOK=<hook> IMAGE_URL=<releaseURL> node scripts/lark-report.mjs send
 - 2026-12-01（担当F・社長依頼）申請フォームURLの説明を、仕入れ移動と経費のログイン必須・本人名・社員のみに合わせた（app.js 文言のみ・v295）。
 
 - 2026-12-01（担当F・社長依頼）仕入れ移動で選べる店舗を直営店＋グループ運営店舗に（transfer-form.html・app.js の直接登録と申請の修正・v296）。
+
+- 2026-12-01（担当F・社長依頼）全店舗日報: 売上が届いていない店を「休業」と書かず「売上未取込」と知らせる（scripts/all-stores-report-card.mjs のみ）。
