@@ -7515,6 +7515,15 @@ function reqLogCsv_(){
   const head=['申請日時','種類','申請者','内容','移動元','移動先','店舗','金額','状態','承認・却下日時','承認者','参照ID'];
   const lines=[head.map(cell).join(',')].concat(rows.map(r=>{ const t=reqLogParseTransfer_(r);
     return [fmtJst_(r.occurred_at),REQLOG_KIND_[r.kind]||r.kind,r.requester||'',r.summary||'',t.from,t.to,r.store||'',r.amount!=null?Math.round(r.amount):'',REQLOG_STATUS_[r.status]||r.status,r.decided_at?fmtJst_(r.decided_at):'',r.decided_by||'',r.ref_id||''].map(cell).join(','); }));
+  // 従業員ごとの承認済み合計（2026-12-03・社長依頼）: 絞り込み中の「承認済み」だけを申請者ごとに足し、一覧の下に付ける
+  const sumBy={}; let sumAll=0, cntAll=0;
+  rows.forEach(r=>{ if(r.status!=='approved'||r.amount==null) return; const k=r.requester||'（申請者なし）'; const o=sumBy[k]||(sumBy[k]={ n:0, sum:0 }); o.n++; o.sum+=Math.round(Number(r.amount)||0); sumAll+=Math.round(Number(r.amount)||0); cntAll++; });
+  const keys=Object.keys(sumBy).sort((x,y)=>sumBy[y].sum-sumBy[x].sum);
+  if(keys.length){
+    lines.push('', ['従業員ごとの承認済み合計'].map(cell).join(','), ['申請者','承認済み件数','承認済み合計'].map(cell).join(','));
+    keys.forEach(k=>lines.push([k,sumBy[k].n,sumBy[k].sum].map(cell).join(',')));
+    lines.push(['全員の合計',cntAll,sumAll].map(cell).join(','));
+  }
   const blob=new Blob(['\ufeff'+lines.join('\r\n')],{ type:'text/csv;charset=utf-8' });
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
   const kl={ '':'すべて', retirement:'退職申請', spot_labor:'スポット人件費', cost_transfer:'仕入れ移動', expense:'経費申請', attendance:'勤怠' }[S.reqLogKind||'']||'';
