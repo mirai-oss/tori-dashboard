@@ -7450,7 +7450,10 @@ function reqLogBodyHtml_(){   // 件数＋表（絞り込み入力のたびに�
   if(L.err) return `<div class="empty" style="color:#b5502f;padding:30px">${esc(L.err)}</div>`;
   const rows=reqLogRows_();
   if(!rows.length) return `<div class="empty" style="padding:30px">${(L.rows||[]).length?'条件に合う申請はありません':'この月の申請はありません'}</div>`;
-  let h=`<div class="mut" style="font-size:12px;margin-bottom:6px">${rows.length}件${rows.length!==(L.rows||[]).length?'（全'+(L.rows||[]).length+'件中）':''}</div><div class="scroll-x"><table class="tbl"><thead><tr><th>申請日時</th><th>種類</th><th>申請者</th><th>内容</th><th style="text-align:right">金額</th><th>状態</th><th>承認・却下日時</th><th>承認者</th></tr></thead><tbody>`;
+  // 承認済みの合計金額（2026-12-03・社長依頼）: いま絞り込まれている行のうち「承認済み」だけを足す（承認待ち・却下・取消は含めない）
+  const okRows=rows.filter(r=>r.status==='approved'&&r.amount!=null), okSum=okRows.reduce((a,r)=>a+(Number(r.amount)||0),0);
+  const sumHtml=okRows.length?`<div style="margin:2px 0 8px;font-size:13px;font-weight:700;color:#4c7d5c">承認済みの合計 ${yen(okSum)} <span class="mut" style="font-weight:400;font-size:12px">（${okRows.length}件・承認待ち・却下・取消は含みません）</span></div>`:'';
+  let h=sumHtml+`<div class="mut" style="font-size:12px;margin-bottom:6px">${rows.length}件${rows.length!==(L.rows||[]).length?'（全'+(L.rows||[]).length+'件中）':''}</div><div class="scroll-x"><table class="tbl"><thead><tr><th>申請日時</th><th>種類</th><th>申請者</th><th>内容</th><th style="text-align:right">金額</th><th>状態</th><th>承認・却下日時</th><th>承認者</th></tr></thead><tbody>`;
   rows.forEach(r=>{ h+=reqLogRowHtml_(r); });
   return h+`</tbody></table></div>`;
 }
