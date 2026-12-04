@@ -4909,7 +4909,10 @@ function viewDeposit(){
   const mw=monthsWindow();
   const liveConn=!!(S.auth&&S.auth.token);
   let carrySrc='local';                        // local=全期間 / server=サーバー計算 / loading=計算中 / error=失敗
-  if(liveConn && mw>0){
+  // サーバー(kd)の繰越がある月は、取得期間が「全期間」(mw=0)でもそれを使う。画面側の足し直しは
+  // 開始残高の合わせ直し(deposit_opening_balances・2026-12-02)を反映できないため(2026-12-04)。
+  const hasKdCarry=!!(D.kdCarry_&&(D.kdCarry_[beforeStr.slice(0,7)]||[]).length);
+  if(liveConn && (mw>0 || hasKdCarry)){
     fetchDepCarry(beforeStr);                  // 未取得なら裏で取得→完了時に再描画（取得済みなら何もしない）
     if(S.depCarry.key===beforeStr && S.depCarry.rows){
       let cSrv=0; for(const row of S.depCarry.rows){ if(tKey.has(normStore(row[0]))) cSrv+=(row[1]||0)-(row[2]||0); }
