@@ -4944,6 +4944,7 @@ function viewDeposit(){
     ${ymSelect('depMonth', y, m)}
     ${canUse('depositImport')?(DEP_MANUAL_IMPORT_STOPPED?`<span class="mut" style="font-size:11.5px" title="${esc(DEP_MANUAL_IMPORT_STOPPED_MSG)}">口座CSVの手動取込は停止しました（自動取込に一本化）</span>`:`<button class="icon-btn primary" onclick="App.openDepositImport()">⬆ 口座CSVを取込</button>`):''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/store-accounts.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">🏦 店舗の口座を確認</a>`:''}
+    ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/bank-fetch-history.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">📥 銀行の取得履歴・CSV確認</a>`:''}
     <span class="period-label">現金売上（入金予定）と ATM入金の照合 ／ ${esc(scopeLabel)}</span>
   </div>`+storeSegHtml();
   if(isAdminRole()&&S.useBqDaily) h+=`<div class="mut" style="font-size:11px;margin:2px 0 8px">🧪 データ元: BigQuery（推移分析タブのトグルで切替）${D.depositBqLoading?' ・入金読込中…':''}${D.depositBqErr?` ・入金取得エラー: ${esc(D.depositBqErr)}`:''}</div>`;
