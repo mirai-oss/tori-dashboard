@@ -5022,6 +5022,7 @@ function viewDeposit(){
     ${ymSelect('depMonth', y, m)}
     ${canUse('depositImport')?(DEP_MANUAL_IMPORT_STOPPED?`<span class="mut" style="font-size:11.5px" title="${esc(DEP_MANUAL_IMPORT_STOPPED_MSG)}">口座CSVの手動取込は停止しました（自動取込に一本化）</span>`:`<button class="icon-btn primary" onclick="App.openDepositImport()">⬆ 口座CSVを取込</button>`):''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/store-accounts.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">🏦 店舗の口座を確認</a>`:''}
+    ${isAdminRole()&&Object.keys(D.depNote||{}).length?`<button class="icon-btn" onclick="App.importDepNotes()" title="今のメモをデータベースへ1回だけ移します（すでにあるメモは上書きしません）">📥 入金メモをデータベースへ移行（${Object.keys(D.depNote||{}).length}件）</button>`:''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/bank-fetch-history.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">📥 銀行の取得履歴・CSV確認</a>`:''}
     <span class="period-label">現金売上（入金予定）と ATM入金の照合 ／ ${esc(scopeLabel)}</span>
   </div>`+storeSegHtml();
@@ -11060,6 +11061,16 @@ window.App = {
       if(prevNote===undefined) delete D.depNote[key]; else D.depNote[key]=prevNote;
       render(); toast('備考を保存できませんでした（元に戻しました）: '+(e&&e.message||e));
     }
+  },
+  async importDepNotes(){
+    if(!isAdminRole()) return;
+    const rows=[]; Object.keys(D.depNote||{}).forEach(k=>{ const j=k.lastIndexOf('|'); const norm=k.slice(0,j), date=k.slice(j+1); const st=(allStores().find(n=>normStore(n)===norm))||null; if(st&&D.depNote[k]) rows.push({ store:st, date, note:D.depNote[k] }); });
+    if(!rows.length){ toast('移すメモがありません'); return; }
+    toast('メモをデータベースへ移しています…（'+rows.length+'件）');
+    try{
+      const n=await reqFormRpc_('deposit_note_import',{ p_rows:rows });
+      const total=Object.keys(D.depNote||{}).length; toast('移行しました: 新しく登録 '+n+'件／すでにあった '+(rows.length-n)+'件'+(total>rows.length?'／店舗名が合わず移せなかった '+(total-rows.length)+'件':''));
+    }catch(e){ toast('移行できませんでした: '+String(e&&e.message||e)); }
   },
   /* ---- レジ金差異（社長・本部のみ） ---- */
   openDepVar(store,date){
