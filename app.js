@@ -826,6 +826,20 @@ function ingestDepNote(rows){
   D.depNote=map; D.diag['入金備考']='OK '+n+'件'; return true;
 }
 function depNoteOf(store,t){ return (D.depNote||{})[depNoteKey(store,t)]||''; }
+/* ---- レジ金差異（2026-12-11・社長/本部のみ）: 実際の現金とレジの現金のずれ。+は過剰・−は不足。入金予定＝現金売上＋差異。Supabase deposit_variances（RPC）。 ---- */
+async function fetchDepVar_(force){
+  if(!isAdminRole()) return;
+  if(D.depVarLoading_||(D.depVarLoaded_&&!force)) return;
+  D.depVarLoading_=true;
+  try{
+    const rows=await reqFormRpc_('deposit_variance_list');
+    D.depVar=(Array.isArray(rows)?rows:[]).map(r=>{ const t=parseDateStr(r.variance_date); return t?{ id:r.id, store:r.store_name, t, amount:Number(r.amount)||0, note:r.note||'', by:r.entered_by_name||'' }:null; }).filter(Boolean);
+    D.depVarErr_='';
+  }catch(e){ D.depVar=[]; D.depVarErr_=String(e&&e.message||e); }
+  D.depVarLoaded_=true; D.depVarLoading_=false;
+  if(S.tab==='deposit'&&!targetModalOpen_()) render();
+}
+function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
 
 /* ---- 役職・権限ごとの既定（DB_権限定義） ----
  * 優先順位: アカウント個別の設定 → 役職の行 → 権限の行 → コード内の既定
@@ -4923,17 +4937,24 @@ function viewDeposit(){
   // 店舗別の「累計未入金」も同じ繰越で正しくするため、店舗ごとの開始残高マップを作る
   const srvCarryByStore = carrySrc==='server' ? (()=>{ const m2={}; for(const row of S.depCarry.rows){ const k=normStore(row[0]); m2[k]=(m2[k]||0)+((row[1]||0)-(row[2]||0)); } return m2; })() : null;
 
+  // レジ金差異（社長・本部のみ）: 月初より前の差異は繰越に足す
+  const showVar=isAdminRole()&&!D.depVarErr_;
+  if(isAdminRole()) fetchDepVar_();
+  const vBefore=depVarOf_(tKey,-Infinity,mS-1);
+  carry+=vBefore;
   // 日別集計
-  const days=[]; let cum=carry, tC=0,tD=0;
+  const days=[]; let cum=carry, tC=0,tD=0,tV=0,vNeg=0,vPos=0;
   for(let d=1;d<=lastDay;d++){
     const t=dayMs(new Date(y,m,d));
     let cash=0,dep=0;
     for(const r of D.daily){ if(tKey.has(normStore(r.store))&&r.t===t) cash+=r.cash||0; }
     for(const r of D.deposit){ if(tKey.has(normStore(r.store))&&r.t===t) dep+=r.amount||0; }
-    const diff=cash-dep;
+    const vr=depVarOf_(tKey,t,t);
+    const diff=cash+vr-dep;
     const future=t>maxT;
     if(!future){ cum+=diff; tC+=cash; tD+=dep; }
-    days.push({ d, dt:new Date(y,m,d), cash, dep, diff, cum, future });
+    if(vr){ tV+=vr; if(vr<0) vNeg+=vr; else vPos+=vr; }   // 差異は未来日でも入れた分は数える（その日の表示は通常どおり）
+    days.push({ d, dt:new Date(y,m,d), cash, dep, vr, diff, cum, future });
   }
   const isAll=!selName&&sc.length===allStores().length;
   const scopeLabel=selName||(isAll?'全店合算':'担当店舗合算');
@@ -4974,34 +4995,38 @@ function viewDeposit(){
   }
 
   // サマリーカード
-  const unpaid=tC-tD;
+  const unpaid=tC+tV-tD;
   h+=`<div class="kpi-grid">
     <div class="kpi"><div class="lb">繰越未入金（前月まで）</div><div class="vl" style="color:${carry>0?'#b5502f':'#3d3a33'}">${yen(carry)}</div><div class="yy">前月末までの累計残</div></div>
     <div class="kpi"><div class="lb">当月 入金予定（現金売上）</div><div class="vl">${yen(tC)}</div><div class="yy">${mLabel}実績分</div></div>
     <div class="kpi"><div class="lb">当月 入金済（ATM）</div><div class="vl">${yen(tD)}</div><div class="yy">${mLabel}実績分</div></div>
     <div class="kpi"><div class="lb">当月 未入金</div><div class="vl ${unpaid>0?'':''}" style="color:${unpaid>0?'#b5502f':'#4c7d5c'}">${yen(unpaid)}</div><div class="yy" style="font-weight:700;font-size:13px;color:${(days.length?(days[days.length-1].future?cum:days[days.length-1].cum):carry)>0?'#b5502f':'#4c7d5c'}">累計残 ${yen(days.length?days[days.length-1].future?cum:days[days.length-1].cum:carry)}</div></div>
+    ${showVar?`<div class="kpi"><div class="lb">当月 レジ金差異</div><div class="vl" style="color:${tV<0?'#b5502f':tV>0?'#2f6f9f':'#3d3a33'}">${yen(tV)}</div><div class="yy">不足 ${yen(-vNeg)} ／ 過剰 ${yen(vPos)}</div></div>`:''}
   </div>`;
+  { const endCum=days.length?(days[days.length-1].future?cum:days[days.length-1].cum):carry;
+    if(endCum<0) h+=`<div class="sub" style="margin:2px 2px 8px;color:#2f6f9f;font-weight:700">💴 過剰入金 ${yen(-endCum)}（入金が、入金予定（現金売上＋レジ金差異）より多い状態です）</div>`; }
 
   // 店舗別サマリー（合算表示時のみ）
   if(!selName&&sc.length>1){
     h+=`<div class="panel"><div class="panel-head"><div><h3>店舗別 入金状況（${mLabel}）</h3><div class="sub">行クリックで店舗の日別明細へ</div></div></div>
-    <div class="scroll-x"><table class="tbl"><thead><tr><th>店舗</th><th>入金予定(現金売上)</th><th>入金(ATM)</th><th>未入金(当月)</th><th>累計未入金</th><th>状態</th></tr></thead><tbody>`;
+    <div class="scroll-x"><table class="tbl"><thead><tr><th>店舗</th><th>入金予定(現金売上)</th><th>入金(ATM)</th>${showVar?'<th>レジ金差異(当月)</th>':''}<th>未入金(当月)</th><th>累計未入金</th><th>状態</th></tr></thead><tbody>`;
     const expS=[];
     sc.forEach(nm=>{
       let c=0,dp=0,cAll=0,dAll=0; const cashByDay={};
       for(const r of D.daily){ if(normStore(r.store)!==normStore(nm))continue; if(r.t>=mS&&r.t<=mE&&r.t<=maxT){ c+=r.cash||0; cashByDay[r.t]=(cashByDay[r.t]||0)+(r.cash||0); } if(r.t<=Math.min(mE,maxT))cAll+=r.cash||0; }
       for(const r of D.deposit){ if(normStore(r.store)!==normStore(nm))continue; if(r.t>=mS&&r.t<=mE)dp+=r.amount||0; if(r.t<=mE)dAll+=r.amount||0; }
-      const u=c-dp, cu=srvCarryByStore?((srvCarryByStore[normStore(nm)]||0)+(c-dp)):(cAll-dAll);
+      const nmSet=new Set([normStore(nm)]); const vm=depVarOf_(nmSet,mS,mE), vb=depVarOf_(nmSet,-Infinity,mS-1), vAll=depVarOf_(nmSet,-Infinity,mE);
+      const u=c+vm-dp, cu=srvCarryByStore?((srvCarryByStore[normStore(nm)]||0)+vb+(c+vm-dp)):(cAll+vAll-dAll);
       // 完了判定：各日の入金予定を千円未満切捨てした合計以上が入っていれば「完了」（端数は許容）
       const cFloor=Object.values(cashByDay).reduce((s2,v)=>s2+Math.floor(v/1000)*1000,0);
-      const okDone=dp>=cFloor;
-      const badge=okDone?(c>0||dp>0?'<span class="badge ok">完了</span>':'<span class="badge zero">—</span>'):'<span class="badge ng">未入金あり</span>';
-      h+=`<tr class="click" onclick="App.store(this.dataset.n)" data-n="${esc(nm)}"><td>${shortStoreTd(nm)}</td><td>${yen(c)}</td><td>${yen(dp)}</td>
+      const okDone=dp>=cFloor+Math.floor(vm/1000)*1000;
+      const badge=cu<0?'<span class="badge" style="background:#e3eef7;color:#2f6f9f">過剰入金</span>':okDone?(c>0||dp>0?'<span class="badge ok">完了</span>':'<span class="badge zero">—</span>'):'<span class="badge ng">未入金あり</span>';
+      h+=`<tr class="click" onclick="App.store(this.dataset.n)" data-n="${esc(nm)}"><td>${shortStoreTd(nm)}</td><td>${yen(c)}</td><td>${yen(dp)}</td>${showVar?`<td class="${vm<0?'neg':vm>0?'pos':'mut'}">${yen(vm)}</td>`:''}
         <td class="${u>0?'neg':u<0?'pos':'mut'}">${yen(u)}</td><td class="${cu>0?'neg':'mut'}">${yen(cu)}</td><td>${badge}</td></tr>`;
-      expS.push([nm,Math.round(c),Math.round(dp),Math.round(u),Math.round(cu),okDone?'完了':'未入金あり']);
+      expS.push([nm,Math.round(c),Math.round(dp),Math.round(vm),Math.round(u),Math.round(cu),cu<0?'過剰入金':okDone?'完了':'未入金あり']);
     });
     h+=`</tbody></table></div></div>`;
-    EXPORT.push({ title:'店舗別入金状況（'+mLabel+'）', headers:['店舗','入金予定(現金売上)','入金(ATM)','未入金(当月)','累計未入金','状態'], rows:expS });
+    EXPORT.push({ title:'店舗別入金状況（'+mLabel+'）', headers:['店舗','入金予定(現金売上)','入金(ATM)','レジ金差異(当月)','未入金(当月)','累計未入金','状態'], rows:expS });
   }
 
   // 日別明細
@@ -5020,26 +5045,27 @@ function viewDeposit(){
   };
   h+=`<div class="panel"><div class="panel-head"><div><h3>日別 入金明細（${mLabel} ／ ${esc(scopeLabel)}）</h3>
     <div class="sub">1日〜${lastDay}日の入金予定・入金・未入金${isAdminRole()&&!selName?'　※備考は店舗を1つ選ぶと編集できます':''}</div></div></div>
-  <div class="scroll-x"><table class="tbl"><thead><tr><th>日付</th><th>入金予定(現金売上)</th><th>入金(ATM)</th><th>未入金(日)</th><th>累計未入金</th><th>状態</th><th>備考</th></tr></thead><tbody>`;
+  <div class="scroll-x"><table class="tbl"><thead><tr><th>日付</th><th>入金予定(現金売上)</th><th>入金(ATM)</th>${showVar?'<th>レジ金差異</th>':''}<th>未入金(日)</th><th>累計未入金</th><th>状態</th><th>備考</th></tr></thead><tbody>`;
   const expD=[];
+  const varCell=(x)=>{ if(!showVar) return ''; const btn=canEditNote?` <button class="icon-btn no-print" style="padding:1px 7px;font-size:10px" data-s="${esc(selName)}" data-d="${ymdStr(dayMs(x.dt))}" onclick="App.openDepVar(this.dataset.s,this.dataset.d)">＋差異</button>`:''; return `<td class="${x.vr<0?'neg':x.vr>0?'pos':'mut'}">${x.vr?yen(x.vr):''}${btn}</td>`; };
   days.forEach(x=>{
     if(x.future){
-      h+=`<tr><td class="mut">${mdwH(x.dt)}</td><td class="mut">—</td><td class="mut">—</td><td class="mut">—</td><td class="mut">—</td><td><span class="badge zero">データ待ち</span></td>${noteCell(x)}</tr>`;
+      h+=`<tr><td class="mut">${mdwH(x.dt)}</td><td class="mut">—</td><td class="mut">—</td>${showVar?varCell(x):''}<td class="mut">—</td><td class="mut">—</td><td><span class="badge zero">データ待ち</span></td>${noteCell(x)}</tr>`;
       return;
     }
     // 完了判定：入金予定の千円未満切捨て額（例 81,500→81,000）以上が入っていれば「完了」
-    const dayOk=x.dep>=Math.floor(x.cash/1000)*1000;
-    const badge=(x.cash===0&&x.dep===0)?'<span class="badge zero">—</span>':(dayOk?'<span class="badge ok">完了</span>':'<span class="badge ng">未入金</span>');
-    h+=`<tr><td>${mdwH(x.dt)}</td><td>${yen(x.cash)}</td><td>${yen(x.dep)}</td>
+    const dayOk=x.dep>=Math.floor((x.cash+x.vr)/1000)*1000;
+    const badge=(x.cash===0&&x.dep===0&&!x.vr)?'<span class="badge zero">—</span>':(dayOk?'<span class="badge ok">完了</span>':'<span class="badge ng">未入金</span>');
+    h+=`<tr><td>${mdwH(x.dt)}</td><td>${yen(x.cash)}</td><td>${yen(x.dep)}</td>${varCell(x)}
       <td class="${x.diff>0?'neg':x.diff<0?'pos':'mut'}">${yen(x.diff)}</td>
       <td class="${x.cum>0?'neg':'mut'}">${yen(x.cum)}</td><td>${badge}</td>${noteCell(x)}</tr>`;
     const noteTxt=selName?depNoteOf(selName,dayMs(x.dt)):sc.map(nm=>{const n=depNoteOf(nm,dayMs(x.dt));return n?shortStore(nm)+':'+n:'';}).filter(Boolean).join(' / ');
-    expD.push([(m+1)+'/'+x.d,Math.round(x.cash),Math.round(x.dep),Math.round(x.diff),Math.round(x.cum),(x.cash===0&&x.dep===0)?'':(x.diff<=0?'完了':'未入金'),noteTxt]);
+    expD.push([(m+1)+'/'+x.d,Math.round(x.cash),Math.round(x.dep),Math.round(x.vr),Math.round(x.diff),Math.round(x.cum),(x.cash===0&&x.dep===0)?'':(x.diff<=0?'完了':'未入金'),noteTxt]);
   });
-  h+=`<tr class="total"><td>合計</td><td>${yen(tC)}</td><td>${yen(tD)}</td><td class="${unpaid>0?'neg':'pos'}">${yen(unpaid)}</td><td class="${cum>0?'neg':''}">${yen(days.filter(x=>!x.future).length?days.filter(x=>!x.future).slice(-1)[0].cum:carry)}</td><td></td><td></td></tr>`;
+  h+=`<tr class="total"><td>合計</td><td>${yen(tC)}</td><td>${yen(tD)}</td>${showVar?`<td>${yen(tV)}</td>`:''}<td class="${unpaid>0?'neg':'pos'}">${yen(unpaid)}</td><td class="${cum>0?'neg':''}">${yen(days.filter(x=>!x.future).length?days.filter(x=>!x.future).slice(-1)[0].cum:carry)}</td><td></td><td></td></tr>`;
   h+=`</tbody></table></div></div>`;
-  expD.push(['合計',Math.round(tC),Math.round(tD),Math.round(unpaid),'','','']);
-  EXPORT.push({ title:'日別入金明細（'+mLabel+'／'+scopeLabel+'）※繰越 '+Math.round(carry)+'円', headers:['日付','入金予定(現金売上)','入金(ATM)','未入金(日)','累計未入金','状態','備考'], rows:expD });
+  expD.push(['合計',Math.round(tC),Math.round(tD),Math.round(tV),Math.round(unpaid),'','','']);
+  EXPORT.push({ title:'日別入金明細（'+mLabel+'／'+scopeLabel+'）※繰越 '+Math.round(carry)+'円', headers:['日付','入金予定(現金売上)','入金(ATM)','レジ金差異','未入金(日)','累計未入金','状態','備考'], rows:expD });
   return h;
 }
 
@@ -9082,6 +9108,7 @@ function viewModal(){
   if(S.modal&&S.modal.type==='depImport') return depImportModal();
   if(S.modal&&S.modal.type==='mfImport') return mfImportModal();
   if(S.modal&&S.modal.type==='depNote') return depNoteModal();
+  if(S.modal&&S.modal.type==='depVar') return depVarModal();
   if(S.modal&&S.modal.type==='plInput') return plInputModal();
   if(S.modal&&S.modal.type==='plGrid') return plGridModal();
   if(S.modal&&S.modal.type==='adInput') return adInputModal();
@@ -9196,6 +9223,21 @@ function depNoteModal(){
       <button class="icon-btn primary" onclick="App.saveDepNote(false)">保存</button>
       <button class="icon-btn" onclick="App.closeModal()">キャンセル</button>
     </div></div></div>`;
+}
+function depVarModal(){
+  const m=S.modal; const d=m.date.split('-'); const t=dayMs(new Date(+d[0],+d[1]-1,+d[2]));
+  const ex=(D.depVar||[]).filter(r=>normStore(r.store)===normStore(m.store)&&r.t===t);
+  const inp='width:100%;font-family:var(--sans);font-size:13px;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none';
+  return `<div class="modal-bg" onclick="if(event.target===this)App.closeModal()"><div class="modal">
+    <h3>レジ金差異</h3>
+    <div class="sub">${esc(m.store)} ／ ${+d[1]}/${+d[2]}　実際の現金とレジの現金のずれを入れます（社長・本部のみ）。入金予定が、ここに入れた分だけ増減します。</div>
+    ${ex.length?`<div style="margin:8px 0;font-size:12.5px"><b>この日に入れた差異</b>${ex.map(r=>`<div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span style="flex:1">${r.amount<0?'不足':'過剰'} ${yen(Math.abs(r.amount))}${r.note?'（'+esc(r.note)+'）':''}<span class="mut" style="font-size:11px"> ${esc(r.by)}</span></span><button class="icon-btn" style="color:#b5502f" data-id="${esc(r.id)}" onclick="App.delDepVar(this.dataset.id)">削除</button></div>`).join('')}</div>`:''}
+    <div style="display:flex;gap:14px;margin:10px 0 6px;font-size:13px"><label><input type="radio" name="dv-kind" value="short" checked> 不足（実際の現金が少ない）</label><label><input type="radio" name="dv-kind" value="over"> 過剰（実際の現金が多い）</label></div>
+    <input id="dv-amt" type="number" inputmode="numeric" min="1" step="1" placeholder="金額（円・プラスの数字で）" style="${inp};margin-bottom:8px">
+    <input id="dv-note" type="text" placeholder="メモ（例: 釣銭の数え間違い）" style="${inp}">
+    <div id="dv-msg" style="font-size:12px;color:#b5502f;margin:8px 0 0"></div>
+    <div class="modal-btns"><button class="icon-btn primary" onclick="App.saveDepVar()">追加する</button><button class="icon-btn" onclick="App.closeModal()">閉じる</button></div>
+  </div></div>`;
 }
 /* ---- 口座CSVインポートモーダル（入金管理）----
  * 銀行の入出金明細CSVを選ぶ→入金行(入金額>0)を抽出してプレビュー→取込実行で
@@ -10949,6 +10991,26 @@ window.App = {
       if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
       S.modal=null; toast(note?'備考を保存しました':'備考を削除しました'); fetchDataFast();
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
+  },
+  /* ---- レジ金差異（社長・本部のみ） ---- */
+  openDepVar(store,date){
+    if(!isAdminRole()){ toast('レジ金差異は社長・本部のみ入れられます'); return; }
+    S.modal={ type:'depVar', store, date }; render();
+  },
+  async saveDepVar(){
+    const msg=$('dv-msg'); const m=S.modal; if(!m) return;
+    const amt=Math.round(Number($('dv-amt')&&$('dv-amt').value));
+    if(!(amt>0)){ msg.textContent='金額を、プラスの数字で入れてください'; return; }
+    const over=(document.querySelector('input[name="dv-kind"]:checked')||{}).value==='over';
+    msg.style.color='#8c8375'; msg.textContent='保存中…';
+    try{
+      await reqFormRpc_('deposit_variance_add',{ p_store_name:m.store, p_date:m.date, p_amount:over?amt:-amt, p_note:($('dv-note')&&$('dv-note').value)||null });
+      S.modal=null; toast('レジ金差異を入れました'); D.depVarLoaded_=false; await fetchDepVar_(true); render();
+    }catch(e){ msg.style.color='#b5502f'; msg.textContent='保存できませんでした: '+String(e&&e.message||e); }
+  },
+  async delDepVar(id){
+    try{ await reqFormRpc_('deposit_variance_delete',{ p_id:id }); toast('削除しました'); D.depVarLoaded_=false; await fetchDepVar_(true); if(S.modal&&S.modal.type==='depVar') render(); }
+    catch(e){ toast('削除できませんでした: '+String(e&&e.message||e)); }
   },
   openDepositImport(){ if(!requireFeature('depositImport'))return; if(DEP_MANUAL_IMPORT_STOPPED){ toast(DEP_MANUAL_IMPORT_STOPPED_MSG); return; } DEP_IMPORT={rows:[],file:''}; S.modal={type:'depImport'}; render(); },
   async depFileChosen(inp){
