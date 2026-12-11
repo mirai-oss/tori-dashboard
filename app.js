@@ -851,6 +851,22 @@ async function lightReload_(keys){
   }catch(e){ /* 取れなくても今のまま（60秒ごとの確認が別にある） */ }
   finally{ lightBusy_[keys]=false; }
 }
+// PL入力・広告・スポット人件費の他タブ反映（ns:pl）。保存した本人の画面と同じ「PLだけ」の取り直しを使う（全体の再読み込みはしない）。
+async function plLightReload_(){
+  if(lightBusy_.pl||!S.auth||!S.auth.token||S.modal) return;
+  lightBusy_.pl=true;
+  try{ await fetchData(true,{ only:['pl','PL'], partial:true }); await spotAfterSave_(); }catch(e){ /* 取れなくても今のまま */ }
+  finally{ lightBusy_.pl=false; }
+  render();
+}
+// GAS経由の取り直しは重いので、(1)画面を開いて90秒は動かさない（起動の読み込みと取り合わない・接続直後の合図を無視）
+// (2)同じ種類は60秒に1回まで（タブを戻すたびの合図で何度も読まない）。間に来た合図は、あけたあとに1回だけ実行する。
+const RT_BOOT_AT_=Date.now(); const rtSoonT_={}, rtSoonLast_={};
+function rtGasSoon_(slot, fn, gapMs){
+  if(rtSoonT_[slot]) return;
+  const wait=Math.max(0, gapMs-(Date.now()-(rtSoonLast_[slot]||0)), 90000-(Date.now()-RT_BOOT_AT_));
+  rtSoonT_[slot]=setTimeout(()=>{ rtSoonT_[slot]=null; rtSoonLast_[slot]=Date.now(); fn(); }, wait+1000);
+}
 // レジ金差異のリアルタイム更新（2026-12-13 管理ボード19番P4・担当F）: 他の人が差異を入れる/消すと、合図（中身なし）が来て取り直す。
 // 部品が読めない・つながらないときは何もしない（今までの動きのまま）。入力中・窓を開いている間は後回し（render側でも入力中は後回し）。
 (function(){
@@ -861,7 +877,8 @@ async function lightReload_(keys){
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
-    NsRealtime.on('ns:target',()=>lightReload_('目標,目標月次'),lightOpt);
+    NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>lightReload_('目標,目標月次'),60000),lightOpt);
+    NsRealtime.on('ns:pl',()=>rtGasSoon_('pl',plLightReload_,60000),lightOpt);
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
 // 入金メモ（データベース版・2026-12-13）: スプレッドシート(GAS)経由は10〜30秒かかるため deposit_notes から読む。読めない役職は従来の読み方のまま。
