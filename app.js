@@ -829,7 +829,8 @@ function depNoteOf(store,t){ return (D.depNote||{})[depNoteKey(store,t)]||''; }
 /* ---- レジ金差異（2026-12-11・社長/本部のみ）: 実際の現金とレジの現金のずれ。+は過剰・−は不足。入金予定＝現金売上＋差異。Supabase deposit_variances（RPC）。 ---- */
 async function fetchDepVar_(force){
   if(!isAdminRole()) return;
-  if(D.depVarLoading_||(D.depVarLoaded_&&!force)) return;
+  if(D.depVarLoading_){ if(force) D.depVarDirty_=true; return; }   // 取得中に新しい合図が来たら、終わったあとにもう一度取り直す
+  if(D.depVarLoaded_&&!force) return;
   D.depVarLoading_=true;
   try{
     const rows=await reqFormRpc_('deposit_variance_list');
@@ -839,6 +840,15 @@ async function fetchDepVar_(force){
   D.depVarLoaded_=true; D.depVarLoading_=false;
   if(S.tab==='deposit'&&!targetModalOpen_()) render();
 }
+// レジ金差異のリアルタイム更新（2026-12-13 管理ボード19番P4・担当F）: 他の人が差異を入れる/消すと、合図（中身なし）が来て取り直す。
+// 部品が読めない・つながらないときは何もしない（今までの動きのまま）。入力中・窓を開いている間は後回し（render側でも入力中は後回し）。
+(function(){
+  try{
+    if(typeof NsRealtime==='undefined'||!NsRealtime.on) return;
+    const again=()=>{ if(!isAdminRole()||!D.depVarLoaded_) return; D.depVarDirty_=false; fetchDepVar_(true).then(()=>{ if(D.depVarDirty_){ D.depVarDirty_=false; fetchDepVar_(true); } }); };
+    NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
+  }catch(e){ /* 画面は今までどおり動かす */ }
+})();
 function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
 
 /* ---- 役職・権限ごとの既定（DB_権限定義） ----
