@@ -1,4 +1,4 @@
-name: 入金チェック（毎朝・前日分の入金と小銭残高）
+name: 入金チェック（毎日16時・前日分の入金と小銭残高）
 
 # 前日分の「現金売上とATM入金」が、入金ルール（千円未満切り捨て・当日分か前日分）に合っているかを確認し、
 # 合わない店があるときだけ Slack（hq.keiri_kanshi）へ送る（正常時は無送信）。数字の計算は ns-portal の Edge Function deposit-check。
@@ -6,7 +6,7 @@ name: 入金チェック（毎朝・前日分の入金と小銭残高）
 # 二重送信は dedupe_key（日付）で防ぐ。やり直したいときは dedupe_suffix を付ける。
 on:
   schedule:
-    - cron: '30 0 * * *'   # 毎日 09:30 JST（前日分の売上・入金の取込が済んだあと）
+    - cron: '0 7 * * *'    # 毎日 16:00 JST（全店舗の口座の取込が済んだあと・社長指定 12/11）
   workflow_dispatch:
     inputs:
       date:
