@@ -4956,6 +4956,7 @@ function viewDeposit(){
     if(vr){ tV+=vr; if(vr<0) vNeg+=vr; else vPos+=vr; }   // 差異は未来日でも入れた分は数える（その日の表示は通常どおり）
     days.push({ d, dt:new Date(y,m,d), cash, dep, vr, diff, cum, future });
   }
+  if(selName) D.depBalMap_={ store:selName, map:Object.fromEntries(days.filter(x=>!x.future).map(x=>[ymdStr(dayMs(x.dt)),x.cum])) };   // 日ごとの「画面の小銭残高（累計）」（レジ金差異の入力で使う）
   const isAll=!selName&&sc.length===allStores().length;
   const scopeLabel=selName||(isAll?'全店合算':'担当店舗合算');
   const mLabel=y+'年 '+(m+1)+'月';
@@ -5047,7 +5048,7 @@ function viewDeposit(){
     <div class="sub">1日〜${lastDay}日の入金予定・入金・未入金${isAdminRole()&&!selName?'　※備考は店舗を1つ選ぶと編集できます':''}</div></div></div>
   <div class="scroll-x"><table class="tbl"><thead><tr><th>日付</th><th>入金予定(現金売上)</th><th>入金(ATM)</th>${showVar?'<th>レジ金差異</th>':''}<th>未入金(日)</th><th>累計未入金</th><th>状態</th><th>備考</th></tr></thead><tbody>`;
   const expD=[];
-  const varCell=(x)=>{ if(!showVar) return ''; const btn=canEditNote?` <button class="icon-btn no-print" style="padding:1px 7px;font-size:10px" data-s="${esc(selName)}" data-d="${ymdStr(dayMs(x.dt))}" onclick="App.openDepVar(this.dataset.s,this.dataset.d)">＋差異</button>`:''; return `<td class="${x.vr<0?'neg':x.vr>0?'pos':'mut'}">${x.vr?yen(x.vr):''}${btn}</td>`; };
+  const varCell=(x)=>{ if(!showVar) return ''; const btn=canEditNote?` <button class="icon-btn no-print" style="padding:1px 7px;font-size:10px" data-s="${esc(selName)}" data-d="${ymdStr(dayMs(x.dt))}" onclick="App.openDepVar(this.dataset.s,this.dataset.d)">残高合わせ</button>`:''; return `<td class="${x.vr<0?'neg':x.vr>0?'pos':'mut'}">${x.vr?yen(x.vr):''}${btn}</td>`; };
   days.forEach(x=>{
     if(x.future){
       h+=`<tr><td class="mut">${mdwH(x.dt)}</td><td class="mut">—</td><td class="mut">—</td>${showVar?varCell(x):''}<td class="mut">—</td><td class="mut">—</td><td><span class="badge zero">データ待ち</span></td>${noteCell(x)}</tr>`;
@@ -9224,19 +9225,24 @@ function depNoteModal(){
       <button class="icon-btn" onclick="App.closeModal()">キャンセル</button>
     </div></div></div>`;
 }
+function depVarBal_(m){ const B=D.depBalMap_; return (B&&B.store===m.store&&m.date in B.map)?Math.round(B.map[m.date]):null; }
 function depVarModal(){
   const m=S.modal; const d=m.date.split('-'); const t=dayMs(new Date(+d[0],+d[1]-1,+d[2]));
   const ex=(D.depVar||[]).filter(r=>normStore(r.store)===normStore(m.store)&&r.t===t);
+  const bal=depVarBal_(m);
   const inp='width:100%;font-family:var(--sans);font-size:13px;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;outline:none';
   return `<div class="modal-bg" onclick="if(event.target===this)App.closeModal()"><div class="modal">
-    <h3>レジ金差異</h3>
-    <div class="sub">${esc(m.store)} ／ ${+d[1]}/${+d[2]}　実際の現金とレジの現金のずれを入れます（社長・本部のみ）。入金予定が、ここに入れた分だけ増減します。</div>
+    <h3>実際の小銭残高に合わせる</h3>
+    <div class="sub">${esc(m.store)} ／ ${+d[1]}/${+d[2]}　数えた小銭残高（レジに残っている現金）を入れると、画面の残高との差が「レジ金差異」として自動で記録されます（社長・本部のみ）。</div>
+    ${bal==null?`<div style="margin:10px 0;color:#b5502f;font-size:13px">この日の残高がまだ分かりません（データ待ちの日です）。データが入ってから入れてください。</div>`:`
+    <div style="margin:10px 0;font-size:13.5px">この日の終わりの、画面の小銭残高：<b style="color:${bal<0?'#2f6f9f':'#3d3a33'}">${yen(bal)}</b>${bal<0?'（マイナス＝過剰入金）':''}</div>
     ${ex.length?`<div style="margin:8px 0;font-size:12.5px"><b>この日に入れた差異</b>${ex.map(r=>`<div style="display:flex;gap:8px;align-items:center;margin-top:4px"><span style="flex:1">${r.amount<0?'不足':'過剰'} ${yen(Math.abs(r.amount))}${r.note?'（'+esc(r.note)+'）':''}<span class="mut" style="font-size:11px"> ${esc(r.by)}</span></span><button class="icon-btn" style="color:#b5502f" data-id="${esc(r.id)}" onclick="App.delDepVar(this.dataset.id)">削除</button></div>`).join('')}</div>`:''}
-    <div style="display:flex;gap:14px;margin:10px 0 6px;font-size:13px"><label><input type="radio" name="dv-kind" value="short" checked> 不足（実際の現金が少ない）</label><label><input type="radio" name="dv-kind" value="over"> 過剰（実際の現金が多い）</label></div>
-    <input id="dv-amt" type="number" inputmode="numeric" min="1" step="1" placeholder="金額（円・プラスの数字で）" style="${inp};margin-bottom:8px">
-    <input id="dv-note" type="text" placeholder="メモ（例: 釣銭の数え間違い）" style="${inp}">
+    <input id="dv-actual" type="number" inputmode="numeric" min="0" step="1" placeholder="実際の小銭残高（円）" oninput="App.depVarPreview()" style="${inp};margin-bottom:6px">
+    <div id="dv-prev" class="mut" style="font-size:12.5px;margin:0 0 8px;min-height:18px"></div>
+    <input id="dv-note" type="text" placeholder="メモ（任意。例: 釣銭の数え間違い）" style="${inp}">
+    <div class="mut" style="font-size:11.5px;margin-top:8px;line-height:1.6">※マイナスの残高（過剰入金）を、次回の入金を少なくして解消するときは、差異を入れないでください（入金額で自然に合います）。</div>`}
     <div id="dv-msg" style="font-size:12px;color:#b5502f;margin:8px 0 0"></div>
-    <div class="modal-btns"><button class="icon-btn primary" onclick="App.saveDepVar()">追加する</button><button class="icon-btn" onclick="App.closeModal()">閉じる</button></div>
+    <div class="modal-btns">${bal==null?'':'<button class="icon-btn primary" onclick="App.saveDepVar()">この残高に合わせる</button>'}<button class="icon-btn" onclick="App.closeModal()">閉じる</button></div>
   </div></div>`;
 }
 /* ---- 口座CSVインポートモーダル（入金管理）----
@@ -10997,15 +11003,23 @@ window.App = {
     if(!isAdminRole()){ toast('レジ金差異は社長・本部のみ入れられます'); return; }
     S.modal={ type:'depVar', store, date }; render();
   },
+  depVarPreview(){
+    const m=S.modal; const bal=m&&depVarBal_(m); const el=$('dv-prev'); if(!el||bal==null) return;
+    const v=$('dv-actual')&&$('dv-actual').value; if(v===''||v==null){ el.textContent=''; return; }
+    const diff=Math.round(Number(v))-bal;
+    el.textContent=diff===0?'画面の残高と同じです（差異は記録しません）':`差異 ${diff>0?'＋':'−'}${yen(Math.abs(diff))}（${diff>0?'過剰':'不足'}）として記録します`;
+  },
   async saveDepVar(){
     const msg=$('dv-msg'); const m=S.modal; if(!m) return;
-    const amt=Math.round(Number($('dv-amt')&&$('dv-amt').value));
-    if(!(amt>0)){ msg.textContent='金額を、プラスの数字で入れてください'; return; }
-    const over=(document.querySelector('input[name="dv-kind"]:checked')||{}).value==='over';
+    const bal=depVarBal_(m); const raw=$('dv-actual')&&$('dv-actual').value;
+    if(bal==null||raw===''||!(Number(raw)>=0)){ msg.textContent='実際の小銭残高を、0以上の数字で入れてください'; return; }
+    const actual=Math.round(Number(raw)); const diff=actual-bal;
+    if(diff===0){ msg.textContent='画面の残高と同じなので、差異は要りません'; return; }
+    const note=(($('dv-note')&&$('dv-note').value)||'').trim()||('実際の小銭残高 '+yen(actual)+' に合わせた');
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      await reqFormRpc_('deposit_variance_add',{ p_store_name:m.store, p_date:m.date, p_amount:over?amt:-amt, p_note:($('dv-note')&&$('dv-note').value)||null });
-      S.modal=null; toast('レジ金差異を入れました'); D.depVarLoaded_=false; await fetchDepVar_(true); render();
+      await reqFormRpc_('deposit_variance_add',{ p_store_name:m.store, p_date:m.date, p_amount:diff, p_note:note });
+      S.modal=null; toast('小銭残高 '+yen(actual)+' に合わせました'); D.depVarLoaded_=false; await fetchDepVar_(true); render();
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='保存できませんでした: '+String(e&&e.message||e); }
   },
   async delDepVar(id){
