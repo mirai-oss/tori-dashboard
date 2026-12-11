@@ -840,6 +840,16 @@ async function fetchDepVar_(force){
   D.depVarLoaded_=true; D.depVarLoading_=false;
   if(S.tab==='deposit'&&!targetModalOpen_()) render();
 }
+const lightBusy_={};
+async function lightReload_(keys){
+  if(lightBusy_[keys]||!S.auth||!S.auth.token||S.modal) return;
+  lightBusy_[keys]=true;
+  try{
+    const d=await api({ action:'data', token:S.auth.token, months:monthsWindow(), keys }, 60000);
+    if(d&&d.ok){ ingestSheets(d.sheets||{}, true); render(); }
+  }catch(e){ /* 取れなくても今のまま（60秒ごとの確認が別にある） */ }
+  finally{ lightBusy_[keys]=false; }
+}
 // レジ金差異のリアルタイム更新（2026-12-13 管理ボード19番P4・担当F）: 他の人が差異を入れる/消すと、合図（中身なし）が来て取り直す。
 // 部品が読めない・つながらないときは何もしない（今までの動きのまま）。入力中・窓を開いている間は後回し（render側でも入力中は後回し）。
 (function(){
@@ -847,8 +857,10 @@ async function fetchDepVar_(force){
     if(typeof NsRealtime==='undefined'||!NsRealtime.on) return;
     const again=()=>{ if(!isAdminRole()||!D.depVarLoaded_) return; D.depVarDirty_=false; fetchDepVar_(true).then(()=>{ if(D.depVarDirty_){ D.depVarDirty_=false; fetchDepVar_(true); } }); };
     NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
-    // 入金メモ・PL入力・目標（GAS経由）の受信は一時停止（2026-12-13）: 合図のたびに fetchDataFast が起動時の読み込みをやり直し、画面が極端に遅くなったため。
-    // 送信側（保存後の合図）はそのまま。受信は、必要な分だけを軽く取り直す形に作り直してから再開する。
+    // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
+    const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
+    NsRealtime.on('ns:deposit_note',()=>lightReload_('入金備考'),lightOpt);
+    NsRealtime.on('ns:target',()=>lightReload_('目標,目標月次'),lightOpt);
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
 function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
@@ -11035,14 +11047,19 @@ window.App = {
       if(note) D.depNote[depNoteKey(m.store,t)]=note; else delete D.depNote[depNoteKey(m.store,t)];
       S.modal=null; toast(note?'備考を保存しました（デモ）':'備考を削除しました（デモ）'); render(); return;
     }
-    msg.style.color='#8c8375'; msg.textContent='保存中…';
+    // 画面を先に更新して窓を閉じ、保存は裏で行う（GASの保存は数秒かかるため待たせない）。失敗したら元に戻して知らせる。
+    const pp=m.date.split('-'); const tt=dayMs(new Date(+pp[0],+pp[1]-1,+pp[2])); const key=depNoteKey(m.store,tt);
+    D.depNote=D.depNote||{}; const prevNote=D.depNote[key];
+    if(note) D.depNote[key]=note; else delete D.depNote[key];
+    S.modal=null; toast(note?'備考を保存しています…':'備考を削除しています…'); render();
     try{
       const d=await api({ action:'saveDepNote', token:S.auth.token, store:m.store, date:m.date, note });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
-      // 保存に成功したら画面の備考もその場で入れ替える（取り直しは「2分以内に読んだ分は読み直さない」ため、更新しないと古い文字のままだった）
-      { const pp=m.date.split('-'); const tt=dayMs(new Date(+pp[0],+pp[1]-1,+pp[2])); D.depNote=D.depNote||{}; if(note) D.depNote[depNoteKey(m.store,tt)]=note; else delete D.depNote[depNoteKey(m.store,tt)]; }
-      S.modal=null; toast(note?'備考を保存しました':'備考を削除しました'); render(); fetchDataFast();
-    }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
+      if(!d.ok) throw new Error(d.error||'保存に失敗しました');
+      toast(note?'備考を保存しました':'備考を削除しました');
+    }catch(e){
+      if(prevNote===undefined) delete D.depNote[key]; else D.depNote[key]=prevNote;
+      render(); toast('備考を保存できませんでした（元に戻しました）: '+(e&&e.message||e));
+    }
   },
   /* ---- レジ金差異（社長・本部のみ） ---- */
   openDepVar(store,date){
