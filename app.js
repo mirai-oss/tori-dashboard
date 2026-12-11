@@ -3182,7 +3182,24 @@ function scrollRestore_(root,snap){
     if(snap.y||snap.x) window.scrollTo(snap.x,snap.y);
   }catch(e){}
 }
+// 入力中・検索プルダウンを開いている間は、自動更新などの「勝手な再描画」を後回しにする（2026-12-11 社長要望:
+// 更新のたびに入力やプルダウンが消えるのをやめてほしい）。ボタンや入力など本人の操作（イベント中）の再描画は今までどおり即時。
+// 後回しにした分は、入力が終わる（欄から離れる／プルダウンを閉じる）と1回だけ描き直す。
+function userEditing_(){
+  const root=$('root'), ae=document.activeElement;
+  if(document.querySelector('.nsc-pop')) return true;   // 文字で絞り込めるプルダウンを開いている
+  if(!root||!ae||!root.contains(ae)) return false;
+  const t=(ae.tagName||'').toUpperCase();
+  if(t==='TEXTAREA') return !ae.readOnly;
+  if(t==='INPUT') return !ae.readOnly&&!/^(checkbox|radio|button|submit|range|color|file)$/i.test(ae.type||'text');
+  return !!ae.isContentEditable;
+}
 function render(){
+  if(typeof window!=='undefined'&&!window.event&&userEditing_()){   // 本人の操作ではない再描画（自動更新・読込完了）＋入力中
+    if(!render.deferT_) render.deferT_=setInterval(()=>{ if(!userEditing_()){ clearInterval(render.deferT_); render.deferT_=null; render(); } },400);
+    return;
+  }
+  if(render.deferT_){ clearInterval(render.deferT_); render.deferT_=null; }
   const root=$('root');
   const snap=root?scrollSnap_(root):null;
   const sameView=snap&&S.auth&&!S.reportMode&&!S.transferForm&&render.lastTab_===S.tab;   // タブ切替時は先頭から
