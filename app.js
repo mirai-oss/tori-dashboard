@@ -11038,7 +11038,9 @@ window.App = {
     try{
       const d=await api({ action:'saveDepNote', token:S.auth.token, store:m.store, date:m.date, note });
       if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
-      S.modal=null; toast(note?'備考を保存しました':'備考を削除しました'); fetchDataFast();
+      // 保存に成功したら画面の備考もその場で入れ替える（取り直しは「2分以内に読んだ分は読み直さない」ため、更新しないと古い文字のままだった）
+      { const pp=m.date.split('-'); const tt=dayMs(new Date(+pp[0],+pp[1]-1,+pp[2])); D.depNote=D.depNote||{}; if(note) D.depNote[depNoteKey(m.store,tt)]=note; else delete D.depNote[depNoteKey(m.store,tt)]; }
+      S.modal=null; toast(note?'備考を保存しました':'備考を削除しました'); render(); fetchDataFast();
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   /* ---- レジ金差異（社長・本部のみ） ---- */
