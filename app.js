@@ -3215,6 +3215,7 @@ function userEditing_(){
   const root=$('root'), ae=document.activeElement;
   if(document.querySelector('.nsc-pop')) return true;   // 文字で絞り込めるプルダウンを開いている
   if(!root||!ae||!root.contains(ae)) return false;
+  if(!S.modal&&ae.closest&&ae.closest('.modal-bg,.modal')) return false;   // 保存して窓を閉じた直後（画面にはまだ窓が残っている）は入力中ではない
   const t=(ae.tagName||'').toUpperCase();
   if(t==='TEXTAREA') return !ae.readOnly;
   if(t==='INPUT') return !ae.readOnly&&!/^(checkbox|radio|button|submit|range|color|file)$/i.test(ae.type||'text');
