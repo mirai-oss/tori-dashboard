@@ -847,6 +847,8 @@ async function fetchDepVar_(force){
     if(typeof NsRealtime==='undefined'||!NsRealtime.on) return;
     const again=()=>{ if(!isAdminRole()||!D.depVarLoaded_) return; D.depVarDirty_=false; fetchDepVar_(true).then(()=>{ if(D.depVarDirty_){ D.depVarDirty_=false; fetchDepVar_(true); } }); };
     NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
+    // 入金メモ・PL入力・目標（GAS経由の保存）: 他の人の保存の合図で全体を取り直す（重いので間隔を長めに）
+    ['ns:deposit_note','ns:pl','ns:target'].forEach(t=>NsRealtime.on(t,()=>{ if(S.auth&&S.auth.token) fetchDataFast(); },{ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal }));
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
 function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
@@ -2040,10 +2042,24 @@ async function api(params, timeoutMs, onRetry){
       try{ if(onRetry) onRetry(attempt); }catch(e){}
       await new Promise(res=>setTimeout(res, API_RETRY_BACKOFF_MS_[attempt-1]));
     }
-    try{ return await apiOnce_(params, timeoutMs); }
+    try{ const res=await apiOnce_(params, timeoutMs); rtPokeAfterSave_(params,res); return res; }
     catch(e){ lastErr=e; if(!e._retriable) throw e; }
   }
   throw lastErr;
+}
+// 保存が成功したあと、他の画面へ「変わったよ」の合図（中身なし）を1回だけ頼む（管理ボード19番P4第2弾・担当F ns_rt_poke）。
+// 合図を頼めるのは社長・本部のポータルログインだけ（それ以外・失敗・部品なしは何もしない＝保存は止めず、今までの60秒確認のまま）。
+const RT_POKE_ACTIONS_={
+  saveDepNote:'ns:deposit_note',
+  saveTargets:'ns:target', saveTargetDay:'ns:target',
+  savePlEntries:'ns:pl', savePlBulk:'ns:pl', saveAdFee:'ns:pl', saveAdSales:'ns:pl', setAdExclude:'ns:pl', saveSpotEntry:'ns:pl', deleteSpotEntry:'ns:pl'
+};
+function rtPokeAfterSave_(params,res){
+  try{
+    const topic=params&&RT_POKE_ACTIONS_[params.action];
+    if(!topic||!res||res.ok!==true||!isAdminRole()) return;
+    Promise.resolve(reqFormRpc_('ns_rt_poke',{ p_topic:topic })).catch(()=>{});
+  }catch(e){}
 }
 function stampNow(){ const n=new Date(); return (n.getMonth()+1)+'/'+n.getDate()+' '+String(n.getHours()).padStart(2,'0')+':'+String(n.getMinutes()).padStart(2,'0'); }
 // タイムスタンプ(ms)を「M/D HH:mm」に整形（週報の提出・編集日時表示用）
