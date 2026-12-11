@@ -813,6 +813,7 @@ function tankaCvOf(store,cm){ return tkOf(D.tankaCv,store,cm); }
 const isDepNoteKey=(k)=>/^入金備考$/.test(String(k).trim());
 const depNoteKey=(store,t)=>normStore(store)+'|'+ymdStr(t);
 function ingestDepNote(rows){
+  if(D.depNoteDb_) return true;   // データベース版に切り替え済み（スプレッドシートの備考は読まない）
   if(!rows||rows.length<2){ D.depNote={}; D.diag['入金備考']='0件'; return false; }
   const H=rows[0].map(h=>String(h).trim());
   const iD=colAny(H,['日付']), iS=colAny(H,['店舗']), iN=colAny(H,['備考']);
@@ -859,10 +860,22 @@ async function lightReload_(keys){
     NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
-    NsRealtime.on('ns:deposit_note',()=>lightReload_('入金備考'),lightOpt);
+    NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
     NsRealtime.on('ns:target',()=>lightReload_('目標,目標月次'),lightOpt);
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
+// 入金メモ（データベース版・2026-12-13）: スプレッドシート(GAS)経由は10〜30秒かかるため deposit_notes から読む。読めない役職は従来の読み方のまま。
+async function fetchDepNotesDb_(force){
+  if(D.depNoteLoading_||(D.depNoteDbTried_&&!force)) return;
+  D.depNoteLoading_=true; D.depNoteDbTried_=true;
+  try{
+    const rows=await reqFormRpc_('deposit_note_list');
+    const map={}; (Array.isArray(rows)?rows:[]).forEach(r=>{ const t=parseDateStr(r.note_date); if(t&&r.note) map[depNoteKey(r.store_name,t)]=r.note; });
+    D.depNote=map; D.depNoteDb_=true;
+    if(S.tab==='deposit'&&!targetModalOpen_()) render();
+  }catch(e){ /* 権限が無い・通信失敗: 従来（スプレッドシート）のまま */ }
+  D.depNoteLoading_=false;
+}
 function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
 
 /* ---- 役職・権限ごとの既定（DB_権限定義） ----
@@ -2062,7 +2075,6 @@ async function api(params, timeoutMs, onRetry){
 // 保存が成功したあと、他の画面へ「変わったよ」の合図（中身なし）を1回だけ頼む（管理ボード19番P4第2弾・担当F ns_rt_poke）。
 // 合図を頼めるのは社長・本部のポータルログインだけ（それ以外・失敗・部品なしは何もしない＝保存は止めず、今までの60秒確認のまま）。
 const RT_POKE_ACTIONS_={
-  saveDepNote:'ns:deposit_note',
   saveTargets:'ns:target', saveTargetDay:'ns:target',
   savePlEntries:'ns:pl', savePlBulk:'ns:pl', saveAdFee:'ns:pl', saveAdSales:'ns:pl', setAdExclude:'ns:pl', saveSpotEntry:'ns:pl', deleteSpotEntry:'ns:pl'
 };
@@ -4996,6 +5008,7 @@ function viewDeposit(){
   // レジ金差異（社長・本部のみ）: 月初より前の差異は繰越に足す
   const showVar=isAdminRole()&&!D.depVarErr_;
   if(isAdminRole()) fetchDepVar_();
+  fetchDepNotesDb_();
   const vBefore=depVarOf_(tKey,-Infinity,mS-1);
   carry+=vBefore;
   // 日別集計
@@ -5022,7 +5035,6 @@ function viewDeposit(){
     ${ymSelect('depMonth', y, m)}
     ${canUse('depositImport')?(DEP_MANUAL_IMPORT_STOPPED?`<span class="mut" style="font-size:11.5px" title="${esc(DEP_MANUAL_IMPORT_STOPPED_MSG)}">口座CSVの手動取込は停止しました（自動取込に一本化）</span>`:`<button class="icon-btn primary" onclick="App.openDepositImport()">⬆ 口座CSVを取込</button>`):''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/store-accounts.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">🏦 店舗の口座を確認</a>`:''}
-    ${isAdminRole()&&Object.keys(D.depNote||{}).length?`<button class="icon-btn" onclick="App.importDepNotes()" title="今のメモをデータベースへ1回だけ移します（すでにあるメモは上書きしません）">📥 入金メモをデータベースへ移行（${Object.keys(D.depNote||{}).length}件）</button>`:''}
     ${isAdminRole()?`<a class="icon-btn" href="https://mirai-oss.github.io/ns-portal/bank-fetch-history.html" target="_blank" rel="noopener" style="text-decoration:none;display:inline-block">📥 銀行の取得履歴・CSV確認</a>`:''}
     <span class="period-label">現金売上（入金予定）と ATM入金の照合 ／ ${esc(scopeLabel)}</span>
   </div>`+storeSegHtml();
@@ -11054,23 +11066,12 @@ window.App = {
     if(note) D.depNote[key]=note; else delete D.depNote[key];
     S.modal=null; toast(note?'備考を保存しています…':'備考を削除しています…'); render();
     try{
-      const d=await api({ action:'saveDepNote', token:S.auth.token, store:m.store, date:m.date, note });
-      if(!d.ok) throw new Error(d.error||'保存に失敗しました');
+      await reqFormRpc_('deposit_note_set',{ p_store_name:m.store, p_date:m.date, p_note:note });
       toast(note?'備考を保存しました':'備考を削除しました');
     }catch(e){
       if(prevNote===undefined) delete D.depNote[key]; else D.depNote[key]=prevNote;
       render(); toast('備考を保存できませんでした（元に戻しました）: '+(e&&e.message||e));
     }
-  },
-  async importDepNotes(){
-    if(!isAdminRole()) return;
-    const rows=[]; Object.keys(D.depNote||{}).forEach(k=>{ const j=k.lastIndexOf('|'); const norm=k.slice(0,j), date=k.slice(j+1); const st=(allStores().find(n=>normStore(n)===norm))||null; if(st&&D.depNote[k]) rows.push({ store:st, date, note:D.depNote[k] }); });
-    if(!rows.length){ toast('移すメモがありません'); return; }
-    toast('メモをデータベースへ移しています…（'+rows.length+'件）');
-    try{
-      const n=await reqFormRpc_('deposit_note_import',{ p_rows:rows });
-      const total=Object.keys(D.depNote||{}).length; toast('移行しました: 新しく登録 '+n+'件／すでにあった '+(rows.length-n)+'件'+(total>rows.length?'／店舗名が合わず移せなかった '+(total-rows.length)+'件':''));
-    }catch(e){ toast('移行できませんでした: '+String(e&&e.message||e)); }
   },
   /* ---- レジ金差異（社長・本部のみ） ---- */
   openDepVar(store,date){
