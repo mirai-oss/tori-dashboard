@@ -1,0 +1,63 @@
+name: 入金チェック（毎朝・前日分の入金と小銭残高）
+
+# 前日分の「現金売上とATM入金」が、入金ルール（千円未満切り捨て・当日分か前日分）に合っているかを確認し、
+# 合わない店があるときだけ Slack（hq.keiri_kanshi）へ送る（正常時は無送信）。数字の計算は ns-portal の Edge Function deposit-check。
+# このリポジトリは公開なので、ログには金額を出さない（件数と送信結果だけ）。金額は Slack（非公開）にだけ出る。
+# 二重送信は dedupe_key（日付）で防ぐ。やり直したいときは dedupe_suffix を付ける。
+on:
+  schedule:
+    - cron: '30 0 * * *'   # 毎日 09:30 JST（前日分の売上・入金の取込が済んだあと）
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '確認する日 YYYY-MM-DD（空=昨日JST）'
+        required: false
+        default: ''
+        type: string
+      dry:
+        description: 'true=Slackに送らず件数だけ確認'
+        required: false
+        default: 'false'
+        type: string
+      dedupe_suffix:
+        description: '同じ日をもう一度送る時の目印（例 :resend1）'
+        required: false
+        default: ''
+        type: string
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 入金チェックを実行
+        env:
+          BQ_LOAD_TOKEN: ${{ secrets.BQ_LOAD_TOKEN }}
+          NOTIFY_SLACK_SECRET: ${{ secrets.NOTIFY_SLACK_SECRET }}
+          IN_DATE: ${{ github.event.inputs.date }}
+          IN_DRY: ${{ github.event.inputs.dry }}
+          SUFFIX: ${{ github.event.inputs.dedupe_suffix }}
+        run: |
+          set -e
+          [ -z "$BQ_LOAD_TOKEN" ] && { echo "::notice::BQ_LOAD_TOKEN 未設定のためスキップ"; exit 0; }
+          D="$IN_DATE"; [ -z "$D" ] && D=$(TZ=Asia/Tokyo date -d 'yesterday' +%F)
+          RES=$(curl -s -m 60 -X POST "https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/deposit-check" \
+            -H 'Content-Type: application/json' -d "{\"token\":\"$BQ_LOAD_TOKEN\",\"date\":\"$D\"}")
+          echo "$RES" > /tmp/dc.json
+          node -e '
+            const r=JSON.parse(require("fs").readFileSync("/tmp/dc.json","utf8"));
+            if(!r.ok){ console.error("入金チェック失敗: "+String(r.error).slice(0,120)); process.exit(1); }
+            console.log("対象日 "+r.date+" ／ 確認 "+r.checked+"店 ／ 要確認 "+r.alerts.length+"店");
+          '
+          N=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("/tmp/dc.json","utf8")).alerts.length)')
+          if [ "$N" = "0" ]; then echo "異常なし（送信なし）"; exit 0; fi
+          if [ "$IN_DRY" = "true" ]; then echo "dry=true のため送信しません"; exit 0; fi
+          [ -z "$NOTIFY_SLACK_SECRET" ] && { echo "::warning::NOTIFY_SLACK_SECRET 未設定のため送信できません"; exit 1; }
+          BODY=$(node -e '
+            const r=JSON.parse(require("fs").readFileSync("/tmp/dc.json","utf8"));
+            console.log(JSON.stringify({action:"send",channel_key:"hq.keiri_kanshi",source:"tori-dashboard",event:"deposit_check",text:r.text,
+              dedupe_key:"deposit_check:"+r.date+(process.env.SUFFIX||""),username:"入金チェック",icon_emoji:":moneybag:",ref:{table:"deposit_check",id:r.date}}));
+          ')
+          OUT=$(curl -s -m 60 -X POST "https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/notify-slack" \
+            -H 'Content-Type: application/json' -H "x-notify-secret: $NOTIFY_SLACK_SECRET" -d "$BODY")
+          echo "$OUT" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);console.log("Slack送信: "+(j.status||j.ok));if(j.ok===false){process.exit(1)}}catch(e){console.log("応答を読めません");process.exit(1)}})'
