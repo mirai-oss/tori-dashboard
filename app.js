@@ -847,8 +847,8 @@ async function fetchDepVar_(force){
     if(typeof NsRealtime==='undefined'||!NsRealtime.on) return;
     const again=()=>{ if(!isAdminRole()||!D.depVarLoaded_) return; D.depVarDirty_=false; fetchDepVar_(true).then(()=>{ if(D.depVarDirty_){ D.depVarDirty_=false; fetchDepVar_(true); } }); };
     NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
-    // 入金メモ・PL入力・目標（GAS経由の保存）: 他の人の保存の合図で全体を取り直す（重いので間隔を長めに）
-    ['ns:deposit_note','ns:pl','ns:target'].forEach(t=>NsRealtime.on(t,()=>{ if(S.auth&&S.auth.token) fetchDataFast(); },{ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal }));
+    // 入金メモ・PL入力・目標（GAS経由）の受信は一時停止（2026-12-13）: 合図のたびに fetchDataFast が起動時の読み込みをやり直し、画面が極端に遅くなったため。
+    // 送信側（保存後の合図）はそのまま。受信は、必要な分だけを軽く取り直す形に作り直してから再開する。
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
 function depVarOf_(keySet,from,to){ let v=0; (D.depVar||[]).forEach(r=>{ if(keySet.has(normStore(r.store))&&r.t>=from&&r.t<=to) v+=r.amount; }); return v; }
