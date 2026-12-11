@@ -7254,6 +7254,9 @@ const REQFORMS_=[
   // 2026-11-30: 店舗追加（今後作ったフォームは基本的にこの一覧に入れる・社長指示）
   { key:'storeadd', ico:'🏪', name:'店舗追加', who:'マスター・社長・本部', what:'新しい店舗の情報・契約書・レジのログイン情報などを入力して登録します。登録完了までの進み具合も同じ画面で確認します。', after:'営業前の状態で登録され、担当ごとの作業と指示書がSlackに届きます。',
     fixed:'https://mirai-oss.github.io/ns-portal/store-add.html', note:'ポータルのログインが必要です（合言葉のURLではありません）。' },
+  // 2026-12-11: 人事変更の申請（給料・雇用形態。所属・交通費は準備中）
+  { key:'hrchange', ico:'🧑‍💼', name:'人事変更の申請（給料・雇用形態）', who:'店長・チーム長・社員・本部（自分の店舗の人について。アルバイト本人は不可）', what:'給料の変更、アルバイト⇄社員の変更を、適用開始日と理由つきで申請します（社員にするときは店舗ごとの基本給の振り分けも入れます）。', after:'本部が確認し、社長が最終承認すると、役職・賃金・人件費の配分とスマレジに自動で反映されます。Slackの #本部-人事 にも承認ボタン付きで届きます。',
+    fixed:'https://mirai-oss.github.io/ns-portal/portal.html?open=hr-change-form', note:'ポータルのログインが必要です（合言葉のURLではありません）。' },
   { key:'expenseLogin', ico:'💴', name:'経費申請（ポータル画面）', who:'立て替えた社員（アルバイトは申請できません）', what:'金額・用途・利用日・店舗・レシート写真を申請します。', after:'承認者に通知が届き、承認済みは月末に経費のタスクへ集計されます。',
     fixed:'https://mirai-oss.github.io/ns-portal/expenses.html', note:'ポータルのログインが必要です。上の「経費申請」のURLも、ログインした社員だけが申請できます。' },
   // 2026-11-17: 入社・採用・従業員用（アルバイト／社員）の入口もここにまとめた（日報サイト nippo）
@@ -7275,10 +7278,10 @@ const REQFORMS_=[
     fixed:'https://mirai-oss.github.io/nippo/?page=mydocs', note:'ログインが必要です。' },
 ];
 // 2026-11-17: 検索・カテゴリーで絞り込めるようにした（カテゴリー・言い換えの語を足す）
-const REQFORM_CAT_={ storeadd:'申請（ログインして使う）', retire:'申請フォーム（ログイン不要）', transfer:'申請（ログインして使う）', spot:'申請フォーム（ログイン不要）', expense:'申請（ログインして使う）', quote:'申請フォーム（ログイン不要）',
+const REQFORM_CAT_={ hrchange:'申請（ログインして使う）', storeadd:'申請（ログインして使う）', retire:'申請フォーム（ログイン不要）', transfer:'申請（ログインして使う）', spot:'申請フォーム（ログイン不要）', expense:'申請（ログインして使う）', quote:'申請フォーム（ログイン不要）',
   kintai:'勤怠', staffshift:'勤怠', task:'本部タスク', taskslack:'本部タスク', change:'申請（ログインして使う）', expenseLogin:'申請（ログインして使う）',
   join:'入社・採用', recruit:'入社・採用', staff:'従業員の入口（日報サイト）', staffwrite:'従業員の入口（日報サイト）', cashhand:'従業員の入口（日報サイト）', manuals:'従業員の入口（日報サイト）', mydocs:'従業員の入口（日報サイト）' };
-const REQFORM_KW_={ storeadd:'店舗 追加 新店 出店 開店 登録 業務委託', retire:'辞める 退社 やめる 離職', transfer:'移動 在庫 融通 原価', spot:'タイミー 人件費 日雇い 助っ人', expense:'立替 領収書 レシート 精算', quote:'見積 見積書 業者 相見積', kintai:'打刻 出勤 退勤 修正 追加 タイムカード', task:'タスク 仕事 依頼 やること 担当 期限', taskslack:'slack スラック タスク 依頼 担当 期限 通知',
+const REQFORM_KW_={ hrchange:'人事 給料 時給 月給 賃金 昇給 社員化 雇用形態 アルバイト 変更', storeadd:'店舗 追加 新店 出店 開店 登録 業務委託', retire:'辞める 退社 やめる 離職', transfer:'移動 在庫 融通 原価', spot:'タイミー 人件費 日雇い 助っ人', expense:'立替 領収書 レシート 精算', quote:'見積 見積書 業者 相見積', kintai:'打刻 出勤 退勤 修正 追加 タイムカード', task:'タスク 仕事 依頼 やること 担当 期限', taskslack:'slack スラック タスク 依頼 担当 期限 通知',
   change:'住所 口座 所属 変更 情報', expenseLogin:'立替 領収書 経費', join:'入社 新入社員 登録 招待 アルバイト 社員 バイト 採用決定', recruit:'応募 採用 面接 求人 インディード indeed line 招待', staff:'アルバイト バイト 社員 従業員 日報 ログイン スタッフ',
   staffwrite:'日報 書く 入力 アルバイト 社員', staffshift:'シフト 勤怠 出勤 アルバイト 社員', cashhand:'現金 手渡し 給料 給与 支払', manuals:'マニュアル 手順 資料 研修', mydocs:'書類 給与明細 明細 契約書' };
 REQFORMS_.forEach(f=>{ f.cat=REQFORM_CAT_[f.key]||'その他'; f.kw=REQFORM_KW_[f.key]||''; });
