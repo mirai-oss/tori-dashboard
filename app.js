@@ -732,9 +732,22 @@ function ingestRsv(rows){
   if(!recs.length){ D.diag['予約']='0件'; return false; }
   D.rsv=recs; D.diag['予約']='OK '+recs.length+'件'; return true;
 }
+// 設定単価（データベース版・2026-12-13）: ad_unit_prices から読み、従来のシート形式の行に直して ingestTanka に渡す。読めない役職は従来（シート）のまま。
+async function fetchTankaDb_(force){
+  if(D.tankaLoading_||(D.tankaDbTried_&&!force)) return;
+  D.tankaLoading_=true; D.tankaDbTried_=true;
+  try{
+    const list=await reqFormRpc_('tanka_list');
+    const rows=[['店舗','媒体','設定単価','平均1組人数','電話CV','メモ']].concat((Array.isArray(list)?list:[]).map(r=>[r.store_name||'',r.media_name,Number(r.price)||0,r.avg_people==null?'':Number(r.avg_people),r.phone_cv==null?'':Number(r.phone_cv),r.memo||'']));
+    D.tankaDb_=false; D._tankaIngest=true; ingestTanka(rows); D._tankaIngest=false; D.tankaDb_=true;
+    if(!targetModalOpen_()) render();
+  }catch(e){ /* 権限が無い・通信失敗: 従来（シート）のまま */ }
+  D.tankaLoading_=false;
+}
 // 設定単価シート（DB_単価設定: 店舗×媒体の想定客単価）。予想売上＝ネット予約人数×設定単価
 const isTankaKey=(k)=>/単価/.test(String(k))||/tanka|unit_?price/i.test(String(k));
 function ingestTanka(rows){
+  if(D.tankaDb_&&!D._tankaIngest) return true;   // データベース版に切り替え済み（スプレッドシートの単価設定は読まない）
   if(!rows||!rows.length) return false;
   const H=rows[0].map(h=>String(h).trim());
   let iS=colOf(H,'店舗'), iM=colOf(H,'媒体'), iV=colAny(H,['設定単価','客単価','単価']);
@@ -877,6 +890,7 @@ function rtGasSoon_(slot, fn, gapMs){
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
+    NsRealtime.on('ns:tanka',()=>rtGasSoon_('tanka',()=>{ if(D.tankaDb_) fetchTankaDb_(true); },20000),lightOpt);
     NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>{ fetchKdEntries_().then(()=>render()).catch(()=>{}); },30000),lightOpt);
     NsRealtime.on('ns:pl',()=>rtGasSoon_('pl',plLightReload_,60000),lightOpt);
   }catch(e){ /* 画面は今までどおり動かす */ }
@@ -1492,7 +1506,7 @@ function ingestSheets(sheets, partial, scope){
   const preservedDiag={};
   if(!partial){ known.forEach(k=>{ if(checkable.indexOf(k)<0 && D.diag[k]) preservedDiag[k]=D.diag[k]; }); }
   const kdKeep_=(!partial)?kdSnapshotAdTarget_():null;
-  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
+  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaDb_=false; D.tankaDbTried_=false; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
   else { D.receivedKeys=(D.receivedKeys||[]).concat(Object.keys(sheets)); }
   if(kdKeep_) kdRestoreAdTarget_(kdKeep_, sheets);
   if(!partial){ checkable.forEach(k=>{ if(!(k in sheets)) D.diag[k]='シート未受信（接続設定のシート名を確認）'; }); }
@@ -5258,6 +5272,7 @@ function adFxAgg(scopeSet,a,b){
   return {byMedia,byStore,tot,noTanka,rows};
 }
 function viewAd(){
+  fetchTankaDb_();
   const sc=scopeStores(); const selN=selStoreName();          // 店舗タブで選択中の店舗（全店なら null）
   const scopeSet=new Set(selN?[selN]:sc);
   if(!D.ad.length){
@@ -6293,6 +6308,7 @@ function rsvApplyFilters_(rows){
 }
 
 function viewReservation(){
+  fetchTankaDb_();
   fetchReservationBQ();
   fetchSeatMaster();
   const sub=S.rsvSubTab||'book';
@@ -12047,19 +12063,19 @@ window.App = {
     const avg=Number($('tk-avg').value)||0, cv=Number($('tk-cv').value)||0, memo=($('tk-memo').value||'').trim();
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      const d=await api({ action:'saveTanka', token:S.auth.token, store, media, price, avg, cv, memo, oldStore:oldStore||'', oldMedia:oldMedia||'' });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      const d=await reqFormRpc_('tanka_save',{ p_store:store, p_media:media, p_price:price, p_avg:avg, p_cv:cv, p_memo:memo, p_old_store:oldStore||'', p_old_media:oldMedia||'' });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       S.modal=null; render(); toast('単価設定を保存しました');
-      fetchData(true,{ only:['単価設定'], partial:true });
+      fetchTankaDb_(true);
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   async deleteTankaRow(store,media){
     if(!confirm('この単価設定を削除しますか？')) return;
     try{
-      const d=await api({ action:'deleteTanka', token:S.auth.token, store:store||'', media:media||'' });
-      if(!d.ok){ toast(d.error||'削除に失敗しました'); return; }
+      const d=await reqFormRpc_('tanka_delete',{ p_store:store||'', p_media:media||'' });
+      if(!d||d.ok===false){ toast((d&&d.error)||'削除に失敗しました'); return; }
       S.modal=null; render(); toast('単価設定を削除しました');
-      fetchData(true,{ only:['単価設定'], partial:true });
+      fetchTankaDb_(true);
     }catch(e){ toast('通信エラー: '+e.message); }
   },
   // A-hf④応急対応（2026-09-02・実装指示書§9）: 予約データ取得エラー時の「🔄再試行」ボタン用。
