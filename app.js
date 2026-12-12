@@ -9185,6 +9185,24 @@ function plgPayload_(){
   });
   return { rows, idx, dels };
 }
+// PL保存の直後に、画面の明細(D.pl)へ保存内容を先に反映する（再集計は数十秒かかるため）。本番の再集計後の取り直しで正しい値に置き換わる。
+function plApplyLocal_(){
+  try{
+    const m=S.modal; if(!m||m.type!=='plGrid'||m.replace||!Array.isArray(D.pl)) return;
+    const key=(ym,st,item,cat,amt,sub)=>{ const t=parseYm(String(ym).replace('-','/'))||parseYm(ym); return [t,normStore(st||''),String(item||'').trim(),plCatOf(cat),Number(amt)||0,String(sub||'').trim()].join('|'); };
+    const takeOut=(o)=>{ const k=key(o.ym,o.store,o.item,o.cat,o.amount,o.sub); const i=D.pl.findIndex(r=>[r.t,normStore(r.store||''),r.item,r.cat,Number(r.amount)||0,String(r.sub||'').trim()].join('|')===k); if(i>=0) D.pl.splice(i,1); };
+    const adds=[];
+    (m.rows||[]).forEach(r=>{
+      if(r._del){ if(r.id&&r._o) takeOut(r._o); return; }
+      if(r.id&&!r._dirty) return;
+      if(!r.id&&!String(r.item||'').trim()&&!String(r.amount||'').trim()) return;
+      if(r.id&&r._o) takeOut(r._o);
+      const t=parseYm(String(r.ym||'').replace('-','/'))||parseYm(r.ym); if(!t) return;
+      adds.push({ store:String(r.store||'').trim(), t:new Date(new Date(t).getFullYear(),new Date(t).getMonth(),1).getTime(), item:String(r.item||'').trim(), cat:plCatOf(r.cat), amount:num(r.amount), memo:String(r.memo||'').trim(), sub:String(r.sub||'').trim() });
+    });
+    adds.forEach(x=>D.pl.push(x));
+  }catch(e){ /* 反映できなくても、あとの取り直しで正しくなる */ }
+}
 function viewModal(){
   if(S.modal==='connect') return connectModal();
   if(S.modal&&S.modal.type==='account') return accountModal();
@@ -11301,6 +11319,7 @@ window.App = {
       if(!d||d.ok===false) throw new Error((d&&d.error)||'取得に失敗しました');
       let rows=(d.rows||[]).map(x=>({ id:x.id, ym:x.year_month, store:x.store_name||'', item:x.item, cat:x.category, amount:x.amount, sub:x.sub_item||'', memo:x.memo||'', source:x.source||'', source_key:x.source_key||'' }));
       if(m.store==='__common__') rows=rows.filter(r=>!r.store);
+      rows.forEach(r=>{ r._o={ ym:r.ym, store:r.store, item:r.item, cat:r.cat, amount:r.amount, sub:r.sub, memo:r.memo }; });
       m.rows=rows; m.msg=rows.length+' 行を読み込みました'; m.err=false;
     }catch(e){ m.rows=[]; m.msg='読み込めませんでした: '+(e.message||e)+'\n（移行前は空です／統合アカウントでのログインが必要です）'; m.err=true; }
     m.loading=false; render();
@@ -11337,9 +11356,8 @@ window.App = {
       if(pl.dels.length) await plRpc_('pl_entries_delete',{ p_ids:pl.dels, p_actor:null });
       msg('保存しました（追加 '+(res.inserted||0)+'／更新 '+(res.updated||0)+'／削除 '+((res.deleted||0)+pl.dels.length)+'）。PLへは数十秒で反映されます',false);
       toast('PLを保存しました');
-      // 画面の明細は再集計を待たずに先に取り直す（数秒）。再集計（数十秒）の取り直しは従来どおり裏で続ける
-      fetchKdEntries_().then(()=>{ if(!S.modal||S.modal.type!=='plGrid') render(); }).catch(()=>{});
-      plAfterSave_();
+      // 画面の明細は再集計（数十秒）を待たず、保存した内容を先に反映する。再集計後の取り直しで正しい値に置き換わる
+      plApplyLocal_(); plAfterSave_();
       await App.plgLoad();
     }catch(e){ msg('保存できませんでした: '+(e.message||e),true); }
   },
