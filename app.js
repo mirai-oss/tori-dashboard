@@ -2629,7 +2629,7 @@ function kdRestoreAdTarget_(k, sheets){
 }
 // 画面で入力した直後は、kd側の反映待ち（広告=約1時間／目標=日次）の間だけGAS経路を使う（再読込で古い値に戻らないように）
 function kdEditMark_(kind){ try{ localStorage.setItem('kd_edit_'+kind, String(Date.now())); }catch(e){} }
-function kdEditFresh_(kind, ms){ if(kind==='target') return false;   // 目標はSupabaseが正本になったので、シート側へ切り替えない（2026-12-13）
+function kdEditFresh_(kind, ms){ if(kind==='target'||kind==='ad') return false;   // 目標はSupabaseが正本になったので、シート側へ切り替えない（2026-12-13）
   try{ const t=Number(localStorage.getItem('kd_edit_'+kind)||0); return t>0&&Date.now()-t<ms; }catch(e){ return false; } }
 async function fetchKdEntries_(){
   if(!KD_ENTRIES_||!authed_()||!BOOT_GASLESS_) return;
@@ -9097,6 +9097,15 @@ async function plRpc_(name, body){
 // 切替当日に true にして公開する（それまではGAS/シート経路のまま。pl_entries への試し入力は切替時に再取込で上書きされる）。
 const PL_ENTRIES_INPUT_=true;
 // 手入力を保存した直後: kd_pl_monthly_summary を更新（Edge keiei-api-pl-refresh・約5秒・GAS非経由）→数秒後にkdを再取得して画面を最新化。
+// 広告の保存（Supabase RPC）の直後: 集計表(kd_ad_monthly)とPLを作り直す起動口を呼び、数秒後と少し後にkdを取り直して画面へ反映する（2026-12-13）
+async function adAfterSave_(){
+  try{
+    const jwt=await portalAccessToken().catch(()=>null);
+    if(jwt) fetch(SSO_SUPA_URL+'/functions/v1/keiei-api-pl-refresh',{ method:'POST', headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt, 'Content-Type':'application/json' }, body:JSON.stringify({ ad:true }) }).catch(()=>{});
+  }catch(e){}
+  const again=()=>{ if(S.auth){ fetchKdEntries_().then(()=>{ if(!userEditing_()) render(); }).catch(()=>{}); } };
+  setTimeout(again,6000); setTimeout(again,20000);
+}
 async function plAfterSave_(tries){
   try{
     const jwt=await portalAccessToken().catch(()=>null);
@@ -11849,12 +11858,10 @@ window.App = {
     if(exclude && !confirm(ym+'分の「'+store+'」の媒体販促費（自動）をPLから除外します。\n（実際の販売促進費を✎経費入力で入力済みであることを確認してください。ホームの経営ダッシュボード側の表示は変わりません）\nよろしいですか？')) return;
     toast(exclude?'除外を設定中…':'除外を解除中…');
     try{
-      const d=await api({ action:'setAdExclude', token:S.auth.token, store, ym, exclude:exclude?'true':'false' });
-      if(!d.ok){ toast(d.error||'設定に失敗しました'); return; }
+      const d=await reqFormRpc_('ad_exclude_set',{ p_store_name:store, p_ym:ym, p_exclude:!!exclude });
+      if(!d||d.ok===false){ toast((d&&d.error)||'設定に失敗しました'); return; }
       toast(exclude?'PLから除外しました':'除外を解除しました');
-      kdEditMark_('ad');
-      await fetchData(true,{ only:['広告除外設定'], partial:true });
-      render();
+      adAfterSave_();
     }catch(e){ toast('通信エラー: '+e.message); }
   },
   // 2026-09-10追加（担当Cからの申し送り・続き83）: 勘定科目/補助科目の分離バグ修正前に結合形式の
@@ -11963,16 +11970,15 @@ window.App = {
     const btn=$('adi-run'); if(btn)btn.disabled=true;
     msg.style.color='#8c8375'; msg.textContent='保存中…（管理シートの💾広告費DBに反映しています）';
     try{
-      const d=await api({ action:'saveAdFee', token:S.auth.token, ym, ymTo, store, media, plan, cost:costRaw, memo });
+      const d=await reqFormRpc_('ad_fee_save',{ p_store_name:store, p_ym:ym, p_ym_to:ymTo||null, p_media:media, p_plan:plan, p_cost:(costRaw===''?0:Number(String(costRaw).replace(/[,¥\s]/g,''))||0), p_memo:memo });
       if(btn)btn.disabled=false;
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       const period=d.months>1?(`${ym.replace('-','/')}〜${ymTo.replace('-','/')}・${d.months}ヶ月分`):'';
       msg.style.color='#4c7d5c';
       msg.textContent=d.deleted?('✓ 削除しました（'+media+(plan?'・'+plan:'')+(period?'・'+period:'')+'）')
         :('✓ 保存しました（'+media+(plan?'・'+plan:'')+' '+yen(Number(costRaw)||0)+(period?' × '+period:'')+'）。続けて入力できます');
       $('adi-cost').value=''; $('adi-memo').value='';
-      kdEditMark_('ad');
-      fetchData(true,{ only:['広告'], partial:true }).then(()=>{ if(S.modal&&S.modal.type!=='adInput') render(); });
+      adAfterSave_();
     }catch(e){ if(btn)btn.disabled=false; msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   /* ---- 売上入力（広告管理・💾売上DB） ---- */
@@ -11998,12 +12004,11 @@ window.App = {
     const btn=$('as-run'); if(btn)btn.disabled=true;
     msg.style.color='#8c8375'; msg.textContent='保存中…（管理シートの💾売上DBに反映しています）';
     try{
-      const d=await api({ action:'saveAdSales', token:S.auth.token, ym, store, media, values:JSON.stringify(vals) });
+      const d=await reqFormRpc_('ad_sales_save',{ p_store_name:store, p_ym:ym, p_media:media, p_values:vals });
       if(btn)btn.disabled=false;
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
-      msg.style.color='#4c7d5c'; msg.textContent='✓ '+(d.updated?'上書き保存':'追加')+'しました（'+esc(media)+'）。続けて別の媒体も入力できます';
-      kdEditMark_('ad');
-      fetchData(true,{ only:['広告効果'], partial:true }).then(()=>{ if(S.modal&&S.modal.type==='adSales') render(); });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
+      msg.style.color='#4c7d5c'; msg.textContent='✓ '+(d.deleted?'削除':'保存')+'しました（'+esc(media)+'）。続けて別の媒体も入力できます';
+      adAfterSave_();
     }catch(e){ if(btn)btn.disabled=false; msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   /* ---- 予約CSV取込 ---- */
