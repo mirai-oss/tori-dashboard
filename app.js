@@ -5527,7 +5527,7 @@ function viewAd(){
       let tGrp=0,tPpl=0,tNet=0,tSame=0,tCxl=0,tWalk=0;
       const hist=new Array(24).fill(0); const sameWin={};
       for(const r of rsv){
-        const w=new Date(r.t).getDay(); const o=wd[w]; const cx=isCxl(r.st); const walk=/ウォークイン/.test(r.win);
+        const w=new Date(r.t).getDay(); const o=wd[w]; const cx=isCxl(r.st); const walk=rsvWalkinCh_(r.win);
         o.grp++; tGrp++;
         if(!cx){ o.ppl+=r.n; tPpl+=r.n; }
         if(cx){ o.cxl++; tCxl++; }
@@ -6227,14 +6227,21 @@ function rsvSmokeIcon_(tags){
 }
 // 予約UI刷新（2026-08-29・モックアップv1準拠）で追加した共通ヘルパー群。
 // 当日予約・ウォークインは既存のインライン判定を切り出し、予約帳・予約分析の両方から使う。
+// 受付窓口の名前がウォークイン扱いか（2026-12-13・社長指示: いちご屋／Ring-style／ウォークインは「予約」に数えない）。
+// 表記ゆれ（Ring-style／Ringstyle／Ring style／RING-STYLE／リングスタイル、全角ハイフン等）も同じ扱い。サーバー側(keiei-kd-refresh)と同じ判定にそろえる。
+function rsvWalkinCh_(raw){
+  const ch=String(raw||'').trim().normalize('NFKC');
+  if(/ウォークイン|walk-?in/i.test(ch)) return true;
+  if(/^ring[\s\-_–—ー]*style$/i.test(ch)||ch==='リングスタイル'||/いちご屋|イチゴヤ|苺屋/.test(ch)) return true;
+  return false;
+}
 function rsvIsWalkin_(r){
   const ch=String(r.channelNorm||r.channelRaw||'').trim();
-  if(/ウォークイン|walk-?in/i.test(ch)) return true;
+  if(rsvWalkinCh_(ch)||rsvWalkinCh_(r.channelRaw)) return true;
   // 「Ring-style」「いちご屋」は受付窓口(channel_raw)の値。実態はウォークインとのこと
   // （ユーザー指示・2026-09-03。黒霧屋 新横浜と同じ物理店舗のうお蔵 新横浜アカウント経由で
   // 記録されているデータで実データ確認済み）。判定は計算式（保存データは書き換えない）のため、
   // 過去分も含め該当する予約は自動的にウォークイン扱いになる。
-  if(ch==='Ring-style' || ch==='いちご屋') return true;
   return false;
 }
 function rsvIsSameDay_(r){
@@ -6312,7 +6319,7 @@ function rsvPeriodAgg_(selN,mS,mE,scopeSet){
   const bqRows=(D.rsvBq||[]).filter(r=>r.t>=mS&&r.t<=mE&&!r.isCancelled&&(selN?r.store===selN:scopeSet.has(r.store)));
   if(bqRows.length){
     const walk=bqRows.filter(rsvIsWalkin_), same=bqRows.filter(rsvIsSameDay_);
-    return { src:'bq', totalGrp:bqRows.length, totalPpl:bqRows.reduce((a,r)=>a+r.partySize,0),
+    return { src:'bq', totalGrp:bqRows.length-walk.length, totalPpl:bqRows.reduce((a,r)=>a+r.partySize,0)-walk.reduce((a,r)=>a+r.partySize,0),   // 予約件数・人数はウォークインを除く
       walkGrp:walk.length, walkPpl:walk.reduce((a,r)=>a+r.partySize,0),
       sameGrp:same.length, samePpl:same.reduce((a,r)=>a+r.partySize,0), stores:null };
   }
@@ -6326,9 +6333,9 @@ function rsvPeriodAgg_(selN,mS,mE,scopeSet){
     return ok;
   });
   if(!legacy.length) return { src:'none', totalGrp:0,totalPpl:0,walkGrp:0,walkPpl:0,sameGrp:0,samePpl:0, stores:null };
-  const isWalk=(r)=>/ウォークイン/.test(r.win);
+  const isWalk=(r)=>rsvWalkinCh_(r.win);
   const walk=legacy.filter(isWalk), same=legacy.filter(r=>!isWalk(r)&&r.ct&&r.ct===r.t);
-  return { src:'legacy', totalGrp:legacy.length, totalPpl:legacy.reduce((a,r)=>a+r.n,0),
+  return { src:'legacy', totalGrp:legacy.length-walk.length, totalPpl:legacy.reduce((a,r)=>a+r.n,0)-walk.reduce((a,r)=>a+r.n,0),
     walkGrp:walk.length, walkPpl:walk.reduce((a,r)=>a+r.n,0),
     sameGrp:same.length, samePpl:same.reduce((a,r)=>a+r.n,0), stores:[...legacyStores] };
 }
@@ -6407,12 +6414,12 @@ function rsvBookHtml_(){
   // ウォークインも分母に含めていたため率が実態より低く出ていた。ユーザー報告で発覚）
   const trueRsvCount=dayRows.length-walkRows.length;
   const samePct=trueRsvCount?Math.round(sameRows.length/trueRsvCount*100):0;
-  const estRevenue=dayRows.reduce((a,r)=>a+rsvEstRevenue_(r),0);
+  const estRevenue=dayRows.reduce((a,r)=>a+(rsvIsWalkin_(r)?0:rsvEstRevenue_(r)),0);   // 予約のみの見込み（ウォークインは入れない）
   // ウォークイン＝予約外の「当日来店」なので、当日予約と対になる割合として来店全体（予約＋ウォークイン）
   // に占める比率も出す（2026-08-29 ユーザー報告「ウォークインにも割合を出してほしい」対応）
   const walkPct=dayRows.length?Math.round(walkRows.length/dayRows.length*100):0;
   h+=`<div class="kpi-grid">
-    <div class="kpi"><div class="lb">今日の予約</div><div class="vl">${cnt(dayRows.length)}件 / ${cnt(ppl)}名</div><div class="yy mut">事前予約＋当日予約</div></div>
+    <div class="kpi"><div class="lb">今日の予約</div><div class="vl">${cnt(trueRsvCount)}件 / ${cnt(ppl-walkPpl)}名</div><div class="yy mut">事前予約＋当日予約（ウォークイン除く）</div></div>
     <div class="kpi" style="background:var(--warn-bg,#faf0ec)"><div class="lb">当日予約</div><div class="vl" style="color:var(--accent,#b5502f)">${cnt(sameRows.length)}件 / ${cnt(samePpl)}名</div><div class="yy" style="color:var(--accent,#b5502f)">予約全体の ${samePct}%</div></div>
     <div class="kpi"><div class="lb">ウォークイン</div><div class="vl">${cnt(walkRows.length)}組 / ${cnt(walkPpl)}名</div><div class="yy mut">来店全体の ${walkPct}%（予約ではなく「フリー」扱い）</div></div>
     <div class="kpi"><div class="lb">予約売上見込</div><div class="vl">${yen(estRevenue)}</div><div class="yy mut">予約分のみ（コース金額／実績単価／設定単価の順で算出）</div></div>
@@ -6772,8 +6779,8 @@ function rsvAnalysisTopHtml_(rsv,mS,mm,yy,selN){
   const walkPct=activeRows.length?Math.round(walkRows.length/activeRows.length*100):0;
   let h=`<div class="note-box no-print">広告費・媒体手数料を含む費用対効果は「経営ダッシュボード」に集約。予約分析では、予約構成・当日予約・媒体・コース・時間帯を確認します。</div>`;
   h+=`<div class="kpi-grid">
-    <div class="kpi"><div class="lb">予約件数</div><div class="vl">${cnt(activeRows.length)}件</div></div>
-    <div class="kpi"><div class="lb">予約人数</div><div class="vl">${cnt(ppl)}名</div></div>
+    <div class="kpi"><div class="lb">予約件数</div><div class="vl">${cnt(trueRsvCount)}件</div><div class="yy mut">ウォークイン除く</div></div>
+    <div class="kpi"><div class="lb">予約人数</div><div class="vl">${cnt(ppl-walkPpl)}名</div><div class="yy mut">ウォークイン除く</div></div>
     <div class="kpi" style="background:var(--warn-bg,#faf0ec)"><div class="lb">当日予約</div><div class="vl" style="color:var(--accent,#b5502f)">${cnt(sameRows.length)}件 / ${cnt(samePpl)}名</div><div class="yy" style="color:var(--accent,#b5502f)">予約全体の ${samePct}%（ウォークイン除く）</div></div>
     <div class="kpi"><div class="lb">ウォークイン</div><div class="vl">${cnt(walkRows.length)}組 / ${cnt(walkPpl)}名</div><div class="yy mut">来店全体の ${walkPct}%（予約外）</div></div>
   </div>`;
@@ -6789,7 +6796,7 @@ function rsvAnalysisTopHtml_(rsv,mS,mm,yy,selN){
       h+=`<div class="note-box no-print">前年同月（${yy-1}年${mm+1}月）の予約データがまだありません。BigQuery自動取込は運用開始が新しいため前年分が無いのが通常です。前年比較を見たい店舗は、「広告費用対効果」画面の「予約CSVの取込」から前年の予約一覧CSV（食べログ等）を手動でアップロードすると、ここに反映されます。</div>`;
     } else {
       const d=(cur,py)=>{ if(!(py>0)) return {t:'前年 —',cls:'mut'}; const r=(cur-py)/py*100; const up=r>=0; return { t:'今回 '+(up?'+':'▲')+Math.abs(r).toFixed(1)+'%', cls:up?'up':'dn' }; };
-      const dGrp=d(activeRows.length,prev.totalGrp), dPpl=d(ppl,prev.totalPpl);
+      const dGrp=d(trueRsvCount,prev.totalGrp), dPpl=d(ppl-walkPpl,prev.totalPpl);
       const dSame=d(sameRows.length,prev.sameGrp), dWalk=d(walkRows.length,prev.walkGrp);
       const srcTxt=prev.src==='bq'?'BigQuery自動取込':'手動アップロード（💾予約DB）'+(prev.stores?'・対象店舗: '+esc(prev.stores.join('、')):'');
       h+=`<div class="panel"><div class="panel-head"><div><h3>前年同月 比較（${yy-1}年${mm+1}月）</h3>
