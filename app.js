@@ -230,7 +230,7 @@ const S = {
   reportMode:null, invite:null, inviteDone:false, wkWeek:'', wkFStore:'', wkFPos:'', wkFState:'', wkFQ:'',   // {kind:'daily'|'weekly'|'monthly', date:'YYYY-MM-DD'} Lark日報用の1枚カード表示
   accounts:null, accErr:'', modal:null, loginErr:'',
   useBqDaily:(localStorage.getItem(LS.dailyBq)==='1'),   // 推移分析のデータソース切替（既定=false=シート。2026-08-22追加）
-  embed:false, pendingTab:'',   // F-3(ns-portal統合ポータルシェル・2026-08-24追加): ?embed=1でヘッダー/ナビ非表示、?tab=でタブ直接指定
+  embed:false, pendingTab:'', pendingStore:'', pendingYm:'',   // F-3(ns-portal統合ポータルシェル・2026-08-24追加): ?embed=1でヘッダー/ナビ非表示、?tab=でタブ直接指定
   transferForm:null,   // {token,loading,error,stores,items,rows:[{name,qty}],date,fromStore,toStore,note,submitting,done}
                         // ?transferForm=トークン（現場向け仕入れ移動の公開フォーム・ログイン不要。2026-10-02追加）
 };
@@ -2078,6 +2078,7 @@ function applyAuthoritativeAccount_(){
   else if(!tabs.includes(S.tab)) S.tab=tabs[0];
   const sc=scopeStores();
   if(sc.length===1) S.store=sc[0]; else if(S.store!=='all'&&!sc.includes(S.store)) S.store='all';
+  applyPendingDeepLink_();
   if(!targetModalOpen_()) render();
 }
 // 裏でGASのsupaloginを取得（二段目）。成功→確定アカウントに差し替えてGAS側の読み込みを開始。
@@ -3246,6 +3247,14 @@ function clearSampleForRealLogin_(){
   D.daily=[]; D.media=[]; D.deposit=[]; D.review=[]; D.refDate=new Date();
   D.dailyReal_=false; D.dailyProvisional=false;   // サンプルの取り込みで付いた「確定データ済み」の印を外す
 }
+// 通知リンクで指定された店舗・月を、入金管理タブに1回だけ反映する（権限のある店舗だけ・見つからなければ何もしない）
+function applyPendingDeepLink_(){
+  if((!S.pendingStore&&!S.pendingYm)||S.pendingTab!=='deposit'||S.tab!=='deposit') return;
+  const sc=scopeStores();
+  if(S.pendingStore){ const hit=sc.find(n=>normStore(n)===normStore(S.pendingStore)); if(hit) S.store=hit; }
+  if(S.pendingYm) S.depMonth=S.pendingYm;
+  S.pendingStore=''; S.pendingYm='';
+}
 function afterLogin(){
   clearSampleForRealLogin_();
   const tabs=myTabs();
@@ -3254,6 +3263,7 @@ function afterLogin(){
   if(S.pendingTab && tabs.includes(S.pendingTab)) S.tab=S.pendingTab;
   const sc=scopeStores();
   S.store=(sc.length===1)?sc[0]:'all';
+  applyPendingDeepLink_();
   S.loginErr='';
   applyBqDailyRoleDefault_();
   // A-p1b（2026-09-02・実装指示書 §2）: 予約管理タブは初回訪問時に全件（9万行超）を取りに行くため、
@@ -12451,6 +12461,8 @@ window.App = {
     const q=new URLSearchParams(location.search);
     if(q.get('embed')==='1') S.embed=true;
     S.pendingTab=q.get('tab')||new URLSearchParams(location.hash.replace(/^#/,'')).get('tab')||'';
+    // 2026-12-13: 通知のリンクから、入金管理で店舗・月を開く（?tab=deposit&store=店舗名&ym=YYYY-MM）。ログイン後に1回だけ適用する
+    S.pendingStore=(q.get('store')||'').slice(0,60); S.pendingYm=/^\d{4}-(0[1-9]|1[0-2])$/.test(q.get('ym')||'')?q.get('ym'):'';
   }catch(e){}
   // F-3拡張（2026-08-26・ユーザー要望「ポータルからページを切り替えるたびに毎回読み込みが
   // 入って遅い」対応）: portal.html側がiframeを毎回作り直さず1つ保持したまま、postMessageで
