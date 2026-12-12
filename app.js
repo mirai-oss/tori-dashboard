@@ -11396,6 +11396,12 @@ window.App = {
     let store=selN||scopeStores()[0];
     if(hit) store=String(hit.store).trim()?hit.store:'__common__';
     if(store==='__common__'&&!(S.auth&&(S.auth.account.role==='社長'||S.auth.account.role==='本部'))) store=selN||scopeStores()[0];
+    // 2026-12-13: 経費の正本はSupabase。旧「経費を入力」(plInput)の保存先はスプレッドシート＋PL管理システムで、画面のPL(kd)には反映されないため、
+    //   管理者は「表」入力（Supabaseへ直接保存）を、その月×店舗で開く。
+    if(PL_ENTRIES_INPUT_&&isAdminRole()){
+      S.modal={ type:'plGrid', from:ym, to:ym, store, rows:[], loading:false, msg:'', err:false, errs:{}, replace:false, paste:false };
+      render(); App.plgLoad(); return;
+    }
     S.modal={type:'plInput', ym, store}; render();
   },
   // 期間一括計上：開始月〜終了月の各月に同じ科目の経費を計上（金額空欄＝期間内のその科目を削除）
