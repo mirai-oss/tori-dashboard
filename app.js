@@ -917,6 +917,43 @@ function rtGasSoon_(slot, fn, gapMs){
   const wait=Math.max(0, gapMs-(Date.now()-(rtSoonLast_[slot]||0)), 90000-(Date.now()-RT_BOOT_AT_));
   rtSoonT_[slot]=setTimeout(()=>{ rtSoonT_[slot]=null; rtSoonLast_[slot]=Date.now(); fn(); }, wait+1000);
 }
+// 委託先からの入金コメント（2026-12-13 管理ボード21番・担当A）。本部（社長・本部）だけが読み書きできる。本文は信用しない入力＝必ず文字として出す（esc）。
+async function fetchDepComments_(force){
+  if(!isAdminRole()) return;
+  if(D.depCmtLoading_||(D.depCmtLoaded_&&!force)) return;
+  D.depCmtLoading_=true;
+  try{
+    const r=await reqFormRpc_('dep_comment_list',{ p_only_open:!S.depCmtAll, p_limit:200 });
+    D.depComments=Array.isArray(r)?r:[]; D.depCmtLoaded_=true;
+    if(!S.modal&&!userEditing_()) render();
+  }catch(e){ D.depCmtLoaded_=true; }
+  D.depCmtLoading_=false;
+}
+function depCmtKey_(store,ymd){ return normStore(store)+'|'+ymd; }
+function depCmtOpenOn_(store,ymd){ return (D.depComments||[]).some(c=>!c.resolved_at&&normStore(c.store)===normStore(store)&&String(c.date).slice(0,10)===ymd); }
+function depCommentsPanelHtml_(){
+  if(!isAdminRole()) return '';
+  const list=D.depComments||[]; const open=list.filter(c=>!c.resolved_at);
+  const fmt=(t)=>{ try{ const d=new Date(t); return (d.getMonth()+1)+'/'+d.getDate()+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }catch(e){ return ''; } };
+  let h=`<div class="panel"><div class="panel-head"><div><h3>💬 委託先からのコメント${open.length?` <span class="badge" style="background:#faf0ec;color:#b5502f">未対応 ${open.length}件</span>`:''}</h3>
+    <div class="sub">委託先が入金タブに書いたコメントです。返事は委託先にも見えます。<label style="margin-left:8px"><input type="checkbox" ${S.depCmtAll?'checked':''} onchange="App.depCmtToggleAll(this.checked)"> 対応済みも表示</label></div></div></div>`;
+  if(!D.depCmtLoaded_) return h+`<div class="mut" style="padding:8px 2px">読み込み中…</div></div>`;
+  if(!list.length) return h+`<div class="mut" style="padding:8px 2px">${S.depCmtAll?'コメントはまだありません':'未対応のコメントはありません'}</div></div>`;
+  h+=list.map(c=>{
+    const rep=(c.replies||[]).map(y=>`<div style="margin:6px 0 0 18px;padding:6px 9px;background:#f4f1ec;border-radius:6px;font-size:12.5px"><span class="mut" style="font-size:11px">↩ ${esc(y.by||'本部')} ・ ${esc(fmt(y.at))}</span><div style="white-space:pre-wrap">${esc(y.body)}</div></div>`).join('');
+    const done=!!c.resolved_at;
+    return `<div style="border-top:1px solid var(--line,#e6e1d8);padding:9px 2px">
+      <div style="font-size:12px"><b>${esc(shortStore(c.store))}</b> ・ ${esc(String(c.date).slice(0,10))} ・ <span class="mut">${esc(c.author_name||'委託先')} ${esc(fmt(c.created_at))}</span> ${done?'<span class="badge ok">対応済み</span>':(c.hq_seen_at?'':'<span class="badge" style="background:#faf0ec;color:#b5502f">新着</span>')}</div>
+      <div style="white-space:pre-wrap;margin:4px 0;font-size:13px">${esc(c.body)}</div>${rep}
+      <div class="no-print" style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;align-items:center">
+        ${done?'':`<input type="text" id="dc-r-${esc(c.id)}" maxlength="1000" placeholder="返事を書く（委託先に見えます）" style="flex:1;min-width:200px;padding:5px 8px">
+        <button class="icon-btn primary" onclick="App.depCmtReply('${esc(c.id)}')">返事を送る</button>`}
+        <button class="icon-btn" onclick="App.depCmtResolve('${esc(c.id)}',${done?'false':'true'})">${done?'未対応に戻す':'対応済みにする'}</button>
+        ${c.store_id?`<button class="icon-btn" data-n="${esc(c.store)}" onclick="App.store(this.dataset.n)">この店舗の入金を見る</button>`:''}
+      </div></div>`;
+  }).join('');
+  return h+`</div>`;
+}
 // レジ金差異のリアルタイム更新（2026-12-13 管理ボード19番P4・担当F）: 他の人が差異を入れる/消すと、合図（中身なし）が来て取り直す。
 // 部品が読めない・つながらないときは何もしない（今までの動きのまま）。入力中・窓を開いている間は後回し（render側でも入力中は後回し）。
 (function(){
@@ -924,6 +961,7 @@ function rtGasSoon_(slot, fn, gapMs){
     if(typeof NsRealtime==='undefined'||!NsRealtime.on) return;
     const again=()=>{ if(!isAdminRole()||!D.depVarLoaded_) return; D.depVarDirty_=false; fetchDepVar_(true).then(()=>{ if(D.depVarDirty_){ D.depVarDirty_=false; fetchDepVar_(true); } }); };
     NsRealtime.on('ns:deposit', again, { defer:()=>userEditing_()||!!S.modal });
+    NsRealtime.on('ns:deposit', ()=>{ if(isAdminRole()&&D.depCmtLoaded_) fetchDepComments_(true); }, { debounceMs:2000, minGapMs:5000, defer:()=>userEditing_()||!!S.modal });
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
@@ -5146,6 +5184,8 @@ function viewDeposit(){
   { const endCum=days.length?(days[days.length-1].future?cum:days[days.length-1].cum):carry;
     if(endCum<0) h+=`<div class="sub" style="margin:2px 2px 8px;color:#2f6f9f;font-weight:700">💴 過剰入金 ${yen(-endCum)}（入金が、入金予定（現金売上＋レジ金差異）より多い状態です）</div>`; }
 
+  if(isAdminRole()){ fetchDepComments_(); h+=depCommentsPanelHtml_(); }
+
   // 店舗別サマリー（合算表示時のみ）
   if(!selName&&sc.length>1){
     h+=`<div class="panel"><div class="panel-head"><div><h3>店舗別 入金状況（${mLabel}）</h3><div class="sub">行クリックで店舗の日別明細へ</div></div></div>
@@ -5175,7 +5215,8 @@ function viewDeposit(){
   const noteCell=(x)=>{
     if(selName){
       const note=depNoteOf(selName,dayMs(x.dt));
-      const txt=note?`<span style="white-space:pre-wrap">${esc(note)}</span>`:(canEditNote?'<span class="mut" style="font-size:11px">＋メモ</span>':'');
+      const cm=(isAdminRole()&&depCmtOpenOn_(selName,ymdStr(dayMs(x.dt))))?'<span title="委託先からの未対応コメントがあります" style="color:#b5502f">💬 </span>':'';
+      const txt=cm+(note?`<span style="white-space:pre-wrap">${esc(note)}</span>`:(canEditNote?'<span class="mut" style="font-size:11px">＋メモ</span>':''));
       const btn=canEditNote?` <button class="icon-btn no-print" style="padding:1px 7px;font-size:10px" data-s="${esc(selName)}" data-d="${ymdStr(dayMs(x.dt))}" onclick="App.openDepNote(this.dataset.s,this.dataset.d)">✎</button>`:'';
       return `<td style="text-align:left;white-space:normal;min-width:150px;max-width:280px">${txt}${btn}</td>`;
     }
@@ -12197,6 +12238,17 @@ window.App = {
       S.modal=null; render(); toast('イベントを保存しました');
       fetchData(true,{ only:['イベント'], partial:true });
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
+  },
+  depCmtToggleAll(on){ S.depCmtAll=!!on; D.depCmtLoaded_=false; fetchDepComments_(true); },
+  async depCmtReply(id){
+    const el=$('dc-r-'+id); const body=(el&&el.value||'').trim();
+    if(!body){ toast('返事を入力してください'); return; }
+    try{ await reqFormRpc_('dep_comment_reply',{ p_parent:id, p_body:body }); toast('返事を送りました'); fetchDepComments_(true); }
+    catch(e){ toast('送れませんでした: '+(e&&e.message||e)); }
+  },
+  async depCmtResolve(id,on){
+    try{ await reqFormRpc_('dep_comment_resolve',{ p_id:id, p_resolved:!!on }); toast(on?'対応済みにしました':'未対応に戻しました'); fetchDepComments_(true); }
+    catch(e){ toast('更新できませんでした: '+(e&&e.message||e)); }
   },
   async deleteEventBtn(id){
     if(!confirm('このイベントを削除しますか？')) return;
