@@ -6026,6 +6026,12 @@ function rsvGasRangeTo_(){ const d=new Date(); d.setDate(d.getDate()+90); return
 // 旧GAS経路はFORMAT_TIMESTAMPで'YYYY-MM-DDTHH:MM:SS'のJST壁時計文字列にして返していたため、
 // そのまま使うと日付・時刻がずれる（例: JST2:00=UTC前日17:00）。同じ形式に変換して既存の
 // 表示・日数計算コード（rsvKeywords_・キャンセル分析等）を一切変更せずに使えるようにする。
+// BigQuery(GAS)経由の作成日時・キャンセル日時は「UTCでタイムゾーン表記なし」で届く（9時間ずれて見える原因・2026-12-13修正）。末尾にZを付けてJSTへ直す。
+function bqUtcToJst_(v){
+  const x=String(v==null?'':v).trim(); if(!x) return '';
+  if(/[zZ]|[+-]\d{2}:?\d{2}$/.test(x)) return toJstStr_(x);
+  return toJstStr_(x.replace(' ','T')+'Z')||x;
+}
 function toJstStr_(iso){
   if(!iso) return '';
   const t=Date.parse(iso); if(!Number.isFinite(t)) return '';
@@ -6085,7 +6091,7 @@ function ingestReservationBq_(rows){
       channelRaw:String(c[11]||''), channelNorm:String(c[12]||c[11]||''),
       tableNo:String(c[13]||''), course:String(c[14]||''), menu:String(c[15]||''),
       attribute:String(c[16]||''), tag:String(c[17]||''), customerNo:String(c[18]||''),
-      createdAt:c[19]||'', cancelAt:c[20]||'' });
+      createdAt:bqUtcToJst_(c[19]), cancelAt:bqUtcToJst_(c[20]) });
   }
   D.rsvBq=recs;
 }
@@ -6491,11 +6497,12 @@ function rsvDayRowsForStore_(store,date,periodSel){
   const base=allRows.filter(r=>r.store===store && !r.isCancelled && r.dateStr===date);
   const hours=resolveStoreHours_(store,date,periodSel);
   if(!hours||hours.close<=24) return base;
+  // 2026-12-13 修正（社長指摘: 12/10の画面に、12/11の深夜の予約・ウォークインが混ざる）:
+  // 予約台帳（食べログノート・ダイニー）は「予約日＝営業日」で記録しており、深夜0時以降の来店も営業日の側（例: 12/11の0:06来店は予約日12/11）に入っている。
+  // 以前はここで「翌日の0時台」を当日の続きとして足していたが、それは翌営業日の分なので二重に混ざっていた。足さない。
+  // 並び・タイムラインの位置だけ、営業日の続き（24時以降）として扱う（hh+24）。
   const spillLimit=hours.close-24; // 例: close=29なら翌5:00まで
-  const nextDate=shiftDateStr_(date,1);
-  const spill=allRows.filter(r=>r.store===store && !r.isCancelled && r.dateStr===nextDate && r.hh>=0 && r.hh<spillLimit)
-    .map(r=>({ ...r, hh:r.hh+24 }));
-  return base.concat(spill);
+  return base.map(r=>(r.hh>=0&&r.hh<spillLimit)?{ ...r, hh:r.hh+24 }:r);
 }
 // selN（特定の1店舗を選択中）があれば卓（テーブル）ごとの行に、無ければ（全店表示）店舗ごとの行にする。
 // 1店舗選択時は、DB_席マスタにその店舗の卓一覧があれば「予約が無い卓（空席）」も行として表示する
