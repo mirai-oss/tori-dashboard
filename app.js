@@ -78,16 +78,16 @@ const PALETTE = ['#3d5163','#b5502f','#5f7052','#c9a86a','#7d8b6f','#2a6f8f','#9
 const C_NOW='#3d5163', C_PREV='#c9b7a0', C_MID='#7d8b6f';
 const LS = { api:'toriApiUrl', sess:'toriSession', acc:'toriDemoAccounts', poll:'toriPollSec', months:'toriMonths', dailyBq:'toriDailySourceBq' };
 const ROLE_TABS = {
-  '社長':       ['dash','target','analysis','detail','pl','deposit','ad','reservation','review','weekly','weeklyAdmin','ai','accounts','requestLog'],
-  '本部':       ['dash','target','analysis','detail','pl','deposit','ad','reservation','review','weekly','weeklyAdmin','ai','accounts','requestLog'],
-  'マネージャー':['dash','target','analysis','detail','pl','deposit','ad','reservation','review','weekly','weeklyAdmin','ai'],
-  '店舗':       ['dash','target','analysis','detail','deposit','reservation','review','weekly','ai'],   // PL・広告管理は既定で非表示（アカウントごとの「表示タブ」で変更可）
+  '社長':       ['dash','target','analysis','detail','pl','deposit','ad','reservation','review','ai','accounts','requestLog'],
+  '本部':       ['dash','target','analysis','detail','pl','deposit','ad','reservation','review','ai','accounts','requestLog'],
+  'マネージャー':['dash','target','analysis','detail','pl','deposit','ad','reservation','review','ai'],
+  '店舗':       ['dash','target','analysis','detail','deposit','reservation','review','ai'],   // PL・広告管理は既定で非表示（アカウントごとの「表示タブ」で変更可）
   // 外販先（Ring-style・いちご屋など）に売上を確認してもらうためのアカウント。
   // 自分の担当媒体の売上だけを見せ、他の数字は一切見せない。担当媒体はアカウントシートのK列。
   '外販':       ['partner'],
 };
 // reservation='予約'（2026-08-28追加・A-6。Sync4後。stg_reservationのBQミラーを表示）
-const TAB_LABELS = { partner:'媒体売上', dash:'ダッシュボード', target:'目標管理', analysis:'推移分析', detail:'明細分析', pl:'PL（損益）', deposit:'入金管理', ad:'広告管理', reservation:'予約', review:'口コミ', weekly:'週報', weeklyAdmin:'週報管理', ai:'AI検索', accounts:'アカウント管理', requestLog:'申請履歴' };
+const TAB_LABELS = { partner:'媒体売上', dash:'ダッシュボード', target:'目標管理', analysis:'推移分析', detail:'明細分析', pl:'PL（損益）', deposit:'入金管理', ad:'広告管理', reservation:'予約', review:'口コミ', ai:'AI検索', accounts:'アカウント管理', requestLog:'申請履歴' };
 // 入力・取込系の機能権限。閲覧は「表示タブ」で、データを書き込む操作はこちらで制御する。
 // 既定は権限ごとの ROLE_FEATURES、アカウントごとに上書きしたい場合は「アカウント」シートのI列に保存する。
 const FEATURE_LABELS = {
@@ -1642,10 +1642,7 @@ function ingestSheets(sheets, partial, scope){
     else if(isStoreMapKey(key)){ D.storeAlias=ingestStoreMap(rows); D.diag[key]='OK '+Object.keys(D.storeAlias).length+'件の対応'; }
     else if(isRoleDefKey(key)) ingestRoleDef(rows);
     else if(isDepNoteKey(key)) ingestDepNote(rows);
-    else if(isWkTplKey(key)) ingestWkTemplate(rows);
-    else if(isWkAnsKey(key)) ingestWkAnswers(rows);   // 「回答」を先に判定（週報にも前方一致するため）
-    else if(isWkFbKey(key)) ingestWkFb(rows);
-    else if(isWkRepKey(key)) ingestWkReports(rows);
+    else if(isWkTplKey(key)||isWkAnsKey(key)||isWkFbKey(key)||isWkRepKey(key)){ if(!WEEKLY_OFF_){ if(isWkTplKey(key)) ingestWkTemplate(rows); else if(isWkAnsKey(key)) ingestWkAnswers(rows); else if(isWkFbKey(key)) ingestWkFb(rows); else ingestWkReports(rows); } }   // 週報は停止中（WEEKLY_OFF_）。取り込まない
     else D.extra[key]=rows;
   }
   if(!partial) fetchEventsDb_();   // イベントはデータベースから（取れなければ従来のシートのまま）
@@ -1705,7 +1702,10 @@ function parseTabsSpec(s){
   });
   return out.length?out:null;
 }
-function myTabs(){
+// 2026-12-13: 週報・週報管理は使われていないため停止（シートの週報データは残してある。復活は WEEKLY_OFF_ を外す）
+const WEEKLY_OFF_=true;
+function myTabs(){ const t=myTabsRaw_(); return WEEKLY_OFF_?t.filter(x=>x!=='weekly'&&x!=='weeklyAdmin'):t; }
+function myTabsRaw_(){
   const acc=S.auth&&S.auth.account;
   // 既定はシート（DB_権限定義）→ 無ければコード内の既定。
   // 2026-09-02追加（担当D報告②の救済ロジック）: シート側の指定が「空」ではなく「一部だけ」
