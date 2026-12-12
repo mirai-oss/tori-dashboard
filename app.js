@@ -877,7 +877,7 @@ function rtGasSoon_(slot, fn, gapMs){
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
-    NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>lightReload_('目標,目標月次'),60000),lightOpt);
+    NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>{ fetchKdEntries_().then(()=>render()).catch(()=>{}); },30000),lightOpt);
     NsRealtime.on('ns:pl',()=>rtGasSoon_('pl',plLightReload_,60000),lightOpt);
   }catch(e){ /* 画面は今までどおり動かす */ }
 })();
@@ -2602,7 +2602,8 @@ function kdRestoreAdTarget_(k, sheets){
 }
 // 画面で入力した直後は、kd側の反映待ち（広告=約1時間／目標=日次）の間だけGAS経路を使う（再読込で古い値に戻らないように）
 function kdEditMark_(kind){ try{ localStorage.setItem('kd_edit_'+kind, String(Date.now())); }catch(e){} }
-function kdEditFresh_(kind, ms){ try{ const t=Number(localStorage.getItem('kd_edit_'+kind)||0); return t>0&&Date.now()-t<ms; }catch(e){ return false; } }
+function kdEditFresh_(kind, ms){ if(kind==='target') return false;   // 目標はSupabaseが正本になったので、シート側へ切り替えない（2026-12-13）
+  try{ const t=Number(localStorage.getItem('kd_edit_'+kind)||0); return t>0&&Date.now()-t<ms; }catch(e){ return false; } }
 async function fetchKdEntries_(){
   if(!KD_ENTRIES_||!authed_()||!BOOT_GASLESS_) return;
   const loaded=(D.gasLoaded_||(D.gasLoaded_={})); const at=(D.gasLoadedAt_||(D.gasLoadedAt_={})); const nm=(r)=>String(r.store_name||storeNameById_(r.store_id)||'').trim();
@@ -10974,12 +10975,12 @@ window.App = {
     const g=(id)=>{ const v=String($(id)&&$(id).value||'').trim(); return v===''?'':Number(v)||0; };
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      const d=await api({ action:'saveTargets', token:S.auth.token, store, month,
-        daily:JSON.stringify(daily), pa:g('tg-pa'), emp:g('tg-emp'), cost:g('tg-cost'), dinii:g('tg-dinii'), review:g('tg-review') });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      const nz=(v)=>v===''?null:v;
+      const d=await reqFormRpc_('target_save',{ p_store_name:store, p_month:month, p_daily:daily.map(a=>[a[0],a[1]===''?null:a[1]]),
+        p_pa:nz(g('tg-pa')), p_emp:nz(g('tg-emp')), p_cost:nz(g('tg-cost')), p_dinii:nz(g('tg-dinii')), p_review:nz(g('tg-review')) });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       S.modal=null; S.tMonth=month; render(); toast('目標を保存しました');
-      kdEditMark_('target');
-      fetchData(true,{ only:['目標','目標月次'], partial:true });
+      fetchKdEntries_().then(()=>render()).catch(()=>{});   // 目標はSupabaseが正本（kdはRPCの直後から最新）
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   openTargetDay(store,date){ S.modal={type:'targetDay', store, date}; render(); },
@@ -10989,11 +10990,10 @@ window.App = {
     const v=String($('td-goal')&&$('td-goal').value||'').trim();
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      const d=await api({ action:'saveTargetDay', token:S.auth.token, store:m.store, date:m.date, goal:v });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      const d=await reqFormRpc_('target_day_set',{ p_store_name:m.store, p_date:m.date, p_goal:v===''?null:Number(v) });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       S.modal=null; render(); toast(v===''?'この日の目標を削除しました':'目標を更新しました');
-      kdEditMark_('target');
-      fetchData(true,{ only:['目標'], partial:true });
+      fetchKdEntries_().then(()=>render()).catch(()=>{});
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   csvSection(prefix){ downloadCsvSection(prefix); },
