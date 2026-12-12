@@ -227,3 +227,7 @@ function acctCompare_() {
   });
   Logger.log('シート ' + s.length + '件 / DB ' + d.length + '件 / DBに無い ' + miss + '件 / 内容が違う ' + diff + '件' + (miss === 0 && diff === 0 && s.length === d.length ? '  → 一致' : '  → 要確認'));
 }
+
+// 実行ボタンの一覧に出すための入り口（名前の最後に _ が付く関数は、Apps Scriptの一覧に出ないため）
+function migrateAccountsToSupabase() { migrateAccountsToSupabase_(); }
+function compareAccounts() { acctCompare_(); }
