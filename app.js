@@ -784,9 +784,33 @@ function ingestTanka(rows){
   if(!n){ D.diag['単価設定']='0件'; return false; }
   D.tanka=map; D.tankaAvg=avg; D.tankaCv=cv; D.tankaRows=list; D.diag['単価設定']='OK '+n+'件'; if(!D._tankaIngest&&D.tankaEmptyDb_) setTimeout(tankaMigrateOnce_,0); return true;
 }
+// 媒体手数料設定（データベース版・2026-12-13）: media_fee_settings から読み、シート形式の行に直して ingestMediaFee に渡す。読めない役職は従来（シート）のまま。
+async function fetchMediaFeeDb_(force){
+  if(D.mediaFeeLoading_||(D.mediaFeeDbTried_&&!force)) return;
+  D.mediaFeeLoading_=true; D.mediaFeeDbTried_=true;
+  try{
+    const list=await reqFormRpc_('media_fee_list');
+    const rows=[['媒体','計算方式','手数料率／単価','対象店舗','プラン','メモ']].concat((Array.isArray(list)?list:[]).map(r=>[r.media_name,r.method,r.value,r.store_name||'',r.plan||'',r.memo||'']));
+    if(rows.length<=1){ D.mediaFeeEmptyDb_=true; mediaFeeMigrateOnce_(); }   // データベースがまだ空: 初回だけ、シートの内容を移す
+    else{ D.mediaFeeDb_=false; D._mfIngest=true; ingestMediaFee(rows); D._mfIngest=false; D.mediaFeeDb_=true; D.mediaFeeEmptyDb_=false; }
+    if(!targetModalOpen_()) render();
+  }catch(e){ /* 権限が無い・通信失敗: 従来（シート）のまま */ }
+  D.mediaFeeLoading_=false;
+}
+async function mediaFeeMigrateOnce_(){
+  if(!D.mediaFeeEmptyDb_||D.mediaFeeImporting_||!isAdminRole()||!(D.mediaFeeRows||[]).length) return;
+  D.mediaFeeImporting_=true;
+  try{
+    const n=await reqFormRpc_('media_fee_import',{ p_rows:D.mediaFeeRows.map(r=>({ media:r.media, method:r.method, value:r.value, store:r.store||'', plan:r.plan||'', memo:r.memo||'' })) });
+    toast('媒体手数料設定をデータベースへ移行しました（'+n+'件）');
+    D.mediaFeeEmptyDb_=false; fetchMediaFeeDb_(true);
+  }catch(e){ /* 失敗してもシートのまま動く。次の読み込みでもう一度試す */ }
+  D.mediaFeeImporting_=false;
+}
 // 媒体手数料設定シート（⚙媒体手数料設定: 媒体×店舗の集客手数料計算式。A-6 Phase2・2026-08-31追加）。
 // 参照モックの「予約媒体・手数料設定」モーダル・予約分析タブの媒体別テーブルの推定手数料に使う。
 function ingestMediaFee(rows){
+  if(D.mediaFeeDb_&&!D._mfIngest) return true;   // データベース版に切り替え済み（スプレッドシートの媒体手数料設定は読まない）
   if(!rows||rows.length<2) return false;
   const H=rows[0].map(h=>String(h).trim());
   const iMedia=colOf(H,'媒体'), iMethod=colAny(H,['計算方式','方式']), iVal=colAny(H,['手数料率／単価','手数料率/単価','手数料率','単価','値']);
@@ -805,7 +829,7 @@ function ingestMediaFee(rows){
       memo:iMemo>=0?String(c[iMemo]||'').trim():''
     });
   }
-  D.mediaFeeRows=list; D.diag['媒体手数料設定']='OK '+list.length+'件'; return true;
+  D.mediaFeeRows=list; D.diag['媒体手数料設定']='OK '+list.length+'件'; if(!D._mfIngest&&D.mediaFeeEmptyDb_) setTimeout(mediaFeeMigrateOnce_,0); return true;
 }
 // 媒体×店舗の手数料設定を引く：店舗×媒体 → 全店×媒体 の順（店舗名はcanonMediaと同じ緩い一致）
 function mediaFeeOf(mediaRaw,store){
@@ -903,6 +927,7 @@ function rtGasSoon_(slot, fn, gapMs){
     // 入金メモ・目標（GAS経由）: 合図を受けたら、その分のシートだけを軽く取り直す（全体の再読み込みは起動をやり直して遅くなるので使わない）。PL入力は別途。
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
+    NsRealtime.on('ns:mediafee',()=>rtGasSoon_('mediafee',()=>{ if(D.mediaFeeDb_) fetchMediaFeeDb_(true); },20000),lightOpt);
     NsRealtime.on('ns:tanka',()=>rtGasSoon_('tanka',()=>{ if(D.tankaDb_) fetchTankaDb_(true); },20000),lightOpt);
     NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>{ fetchKdEntries_().then(()=>render()).catch(()=>{}); },30000),lightOpt);
     NsRealtime.on('ns:pl',()=>rtGasSoon_('pl',plLightReload_,60000),lightOpt);
@@ -1519,7 +1544,7 @@ function ingestSheets(sheets, partial, scope){
   const preservedDiag={};
   if(!partial){ known.forEach(k=>{ if(checkable.indexOf(k)<0 && D.diag[k]) preservedDiag[k]=D.diag[k]; }); }
   const kdKeep_=(!partial)?kdSnapshotAdTarget_():null;
-  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaDb_=false; D.tankaDbTried_=false; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
+  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaDb_=false; D.tankaDbTried_=false; D.mediaFeeDb_=false; D.mediaFeeDbTried_=false; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
   else { D.receivedKeys=(D.receivedKeys||[]).concat(Object.keys(sheets)); }
   if(kdKeep_) kdRestoreAdTarget_(kdKeep_, sheets);
   if(!partial){ checkable.forEach(k=>{ if(!(k in sheets)) D.diag[k]='シート未受信（接続設定のシート名を確認）'; }); }
@@ -6324,6 +6349,7 @@ function rsvApplyFilters_(rows){
 
 function viewReservation(){
   fetchTankaDb_();
+  fetchMediaFeeDb_();
   fetchReservationBQ();
   fetchSeatMaster();
   const sub=S.rsvSubTab||'book';
@@ -12116,19 +12142,19 @@ window.App = {
     const store=($('mf-store').value||'').trim(), plan=($('mf-plan').value||'').trim(), memo=($('mf-memo').value||'').trim();
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      const d=await api({ action:'saveMediaFee', token:S.auth.token, media, method, value, store, plan, memo, oldMedia:oldMedia||'', oldStore:oldStore||'' });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      const d=await reqFormRpc_('media_fee_save',{ p_media:media, p_method:method, p_value:value, p_store:store, p_plan:plan, p_memo:memo, p_old_media:oldMedia||'', p_old_store:oldStore||'' });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       S.modal=null; render(); toast('媒体・手数料設定を保存しました');
-      fetchData(true,{ only:['媒体手数料設定'], partial:true });
+      fetchMediaFeeDb_(true);
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   async deleteMediaFeeRow(media,store){
     if(!confirm('この手数料設定を削除しますか？')) return;
     try{
-      const d=await api({ action:'deleteMediaFee', token:S.auth.token, media:media||'', store:store||'' });
-      if(!d.ok){ toast(d.error||'削除に失敗しました'); return; }
+      const d=await reqFormRpc_('media_fee_delete',{ p_media:media||'', p_store:store||'' });
+      if(!d||d.ok===false){ toast((d&&d.error)||'削除に失敗しました'); return; }
       S.modal=null; render(); toast('手数料設定を削除しました');
-      fetchData(true,{ only:['媒体手数料設定'], partial:true });
+      fetchMediaFeeDb_(true);
     }catch(e){ toast('通信エラー: '+e.message); }
   },
   openEventInput(id){ S.modal={type:'event', id:id||''}; render(); },
