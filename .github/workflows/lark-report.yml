@@ -39,6 +39,11 @@ on:
         required: false
         default: ''
         type: string
+      resend_note:
+        description: '再送の一文を最初に付ける（【再送】数字にズレがあったため更新して再送しております。）。再送する時だけ true'
+        required: false
+        default: false
+        type: boolean
       dedupe_suffix:
         description: '同じ日・同じ店舗をもう一度 Slack に送る時の目印（例 :resend1／空=通常。空のままだと二重送信防止で送られない）'
         required: false
@@ -307,6 +312,7 @@ jobs:
           #   リポジトリの Variables に DAILY_CARD_MODE を作れば yml を触らずに切り替えられる。週報・月報は従来の文章のまま。
           DAILY_CARD_MODE: ${{ vars.DAILY_CARD_MODE || 'image' }}
           REPORT_DEDUPE_SUFFIX: ${{ github.event.inputs.dedupe_suffix }}
+          REPORT_RESEND_NOTE: ${{ github.event.inputs.resend_note == 'true' && '1' || '' }}
           STORES: ${{ matrix.stores }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -483,6 +489,7 @@ jobs:
         env:
           NOTIFY_SLACK_SECRET: ${{ secrets.NOTIFY_SLACK_SECRET }}
           REPORT_DEDUPE_SUFFIX: ${{ github.event.inputs.dedupe_suffix }}
+          REPORT_RESEND_NOTE: ${{ github.event.inputs.resend_note == 'true' && '1' || '' }}
           IN_DATE: ${{ github.event.inputs.all_stores_date }}
           IN_MODE: ${{ github.event.inputs.all_stores_mode }}
         run: |

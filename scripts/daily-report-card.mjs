@@ -397,11 +397,15 @@ async function renderPng(html, outPng) {
 }
 
 // ---------- 5. 保存と Slack 投稿 ----------
+// 再送のとき（REPORT_RESEND_NOTE=1）だけ、最初に付ける一文（2026-12-12 社長指示）
+const RESEND_NOTE = '【再送】\n数字にズレがあったため更新して再送しております。';
 function slackBlocks(v, imageUrl) {
   const title = `📊 ${md(v.date)} ${v.store_name} 日報`;
+  const note = process.env.REPORT_RESEND_NOTE === '1';
   return {
-    text: `${title}（画像が表示されない場合はこちら: ${imageUrl}）`,
+    text: `${note ? '【再送】' : ''}${title}（画像が表示されない場合はこちら: ${imageUrl}）`,
     blocks: [
+      ...(note ? [{ type: 'section', text: { type: 'mrkdwn', text: RESEND_NOTE } }] : []),
       { type: 'section', text: { type: 'mrkdwn', text: `*${title}*` } },
       { type: 'image', image_url: imageUrl, alt_text: `${v.store_name} ${v.date} 日報${v.cmp_text ? '／' + v.cmp_text : ''}` },
       { type: 'actions', elements: [{ type: 'button', text: { type: 'plain_text', text: '管理システムで詳細確認', emoji: true }, url: PORTAL_URL, action_id: 'report.card.open' }] },

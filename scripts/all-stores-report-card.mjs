@@ -244,11 +244,14 @@ async function slackSend(body) {
   const okN = direct.filter((n) => delivered.has(n)).length;
   const missing = direct.filter((n) => !delivered.has(n));
   const mark = args.test ? '【テスト】' : '';
+  // 再送のとき（REPORT_RESEND_NOTE=1）だけ、親投稿の最初に付ける一文（2026-12-12 社長指示）
+  const resend = process.env.REPORT_RESEND_NOTE === '1';
+  const resendNote = '【再送】\n数字にズレがあったため更新して再送しております。';
   const d = ymd(date), wk = '日月火水木金土'[new Date(Date.UTC(d.y, d.m - 1, d.d)).getUTCDay()];
-  const head = `${mark}${md(date)} 全店舗 日報`;
+  const head = `${resend ? '【再送】' : ''}${mark}${md(date)} 全店舗 日報`;
   const status = okN >= directTotal ? `✅ 直営${okN}/${directTotal}店舗 配信成功` : `⚠ 直営${okN}/${directTotal}店舗 配信成功（未配信: ${missing.join('・')}）`;
   const monthHead = `${mark}全店舗 月次累計（${md(data.month_from)}〜${md(date)}）`;
-  const dailyParts = reportParts('daily', dRows, `📊 *${mark}${md(date)}（${wk}） 全店舗 日報*\n${esc(status)}`);
+  const dailyParts = reportParts('daily', dRows, `${resend ? resendNote + '\n\n' : ''}📊 *${mark}${md(date)}（${wk}） 全店舗 日報*\n${esc(status)}`);
   const monthlyParts = reportParts('monthly', mRows, `📅 *${monthHead}*`);
   fs.mkdirSync(OUT, { recursive: true });
   for (const [kind, parts] of [['daily', dailyParts], ['monthly', monthlyParts]]) {
