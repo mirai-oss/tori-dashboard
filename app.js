@@ -11402,11 +11402,14 @@ window.App = {
       S.modal={ type:'plGrid', from:ym, to:ym, store, rows:[], loading:false, msg:'', err:false, errs:{}, replace:false, paste:false };
       render(); App.plgLoad(); return;
     }
+    // 管理者以外: 旧入力画面(スプレッドシートへ保存)は開かない（2026-12-13 スプレッドシート脱却）
+    if(PL_ENTRIES_INPUT_){ toast('経費の編集は、社長・本部の「PL入力（表）」から行います'); return; }
     S.modal={type:'plInput', ym, store}; render();
   },
   // 期間一括計上：開始月〜終了月の各月に同じ科目の経費を計上（金額空欄＝期間内のその科目を削除）
   async savePlBulk(){
     const msg=$('plb-msg');
+    if(PL_ENTRIES_INPUT_){ msg.style.color='#b5502f'; msg.textContent='期間一括の保存は停止しました（スプレッドシートへは保存しません）。「PL入力（表）」を使ってください'; return; }
     if(!S.auth||!S.auth.token){ msg.textContent=noGasMsg_('スプレッドシート接続時のみ保存できます'); return; }
     const ym1=$('plb-ym1').value, ym2=$('plb-ym2').value, store=$('pli-store').value;
     const item=$('plb-item').value.trim(), cat=$('plb-cat').value, memo=$('plb-memo').value.trim();
@@ -11458,6 +11461,7 @@ window.App = {
   },
   async savePlInput(){
     const msg=$('pli-msg'); const m=S.modal;
+    if(PL_ENTRIES_INPUT_){ msg.style.color='#b5502f'; msg.textContent='この画面の保存は停止しました（スプレッドシートへは保存しません）。「PL入力（表）」を使ってください'; return; }
     if(!S.auth||!S.auth.token){ msg.textContent=noGasMsg_('スプレッドシート接続時のみ保存できます'); return; }
     const entries=[];
     document.querySelectorAll('#pli-rows tr').forEach(tr=>{
