@@ -11336,7 +11336,10 @@ window.App = {
       if(dry){ msg('検証OK（'+pl.rows.length+' 行）。保存すると書き込まれます'+(pl.dels.length?'／削除 '+pl.dels.length+' 行':''),false); return; }
       if(pl.dels.length) await plRpc_('pl_entries_delete',{ p_ids:pl.dels, p_actor:null });
       msg('保存しました（追加 '+(res.inserted||0)+'／更新 '+(res.updated||0)+'／削除 '+((res.deleted||0)+pl.dels.length)+'）。PLへは数十秒で反映されます',false);
-      toast('PLを保存しました'); plAfterSave_();
+      toast('PLを保存しました');
+      // 画面の明細は再集計を待たずに先に取り直す（数秒）。再集計（数十秒）の取り直しは従来どおり裏で続ける
+      fetchKdEntries_().then(()=>{ if(!S.modal||S.modal.type!=='plGrid') render(); }).catch(()=>{});
+      plAfterSave_();
       await App.plgLoad();
     }catch(e){ msg('保存できませんでした: '+(e.message||e),true); }
   },
