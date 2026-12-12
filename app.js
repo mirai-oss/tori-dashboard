@@ -966,6 +966,7 @@ function depCommentsPanelHtml_(){
     const lightOpt={ debounceMs:3000, minGapMs:10000, defer:()=>userEditing_()||!!S.modal };
     NsRealtime.on('ns:deposit_note',()=>{ if(D.depNoteDb_) fetchDepNotesDb_(true); },lightOpt);
     NsRealtime.on('ns:mediafee',()=>rtGasSoon_('mediafee',()=>{ if(D.mediaFeeDb_) fetchMediaFeeDb_(true); },20000),lightOpt);
+    NsRealtime.on('ns:event',()=>rtGasSoon_('event',()=>{ if(D.eventsDb_) fetchEventsDb_(true); },20000),lightOpt);
     NsRealtime.on('ns:tanka',()=>rtGasSoon_('tanka',()=>{ if(D.tankaDb_) fetchTankaDb_(true); },20000),lightOpt);
     NsRealtime.on('ns:target',()=>rtGasSoon_('target',()=>{ fetchKdEntries_().then(()=>render()).catch(()=>{}); },30000),lightOpt);
     NsRealtime.on('ns:pl',()=>rtGasSoon_('pl',plLightReload_,60000),lightOpt);
@@ -1492,6 +1493,7 @@ function ingestTargetsM(rows){
   D.targetsM=recs; D.diag['目標月次']='OK '+recs.length+'件'; return true;
 }
 function ingestEvents(rows){
+  if(D.eventsDb_&&!D._evIngest) return;   // データベース版に切り替え済み（スプレッドシートのイベントは読まない）
   const hi=findHeader(rows,['イベント','日付']); const H=rows[hi].map(h=>String(h).trim());
   const iId=colAny(H,['ID','id']), iD=colAny(H,['日付']), iN=colAny(H,['イベント名','イベント']),
         iVn=colAny(H,['会場']), iSt=colAny(H,['対象店舗','店舗']), iMemo=colAny(H,['メモ']);
@@ -1503,6 +1505,17 @@ function ingestEvents(rows){
     recs.push({id:String(iId>=0?c[iId]||'':'').trim(), t, name:nm, venue:String(iVn>=0?c[iVn]||'':'').trim(), stores, memo:String(iMemo>=0?c[iMemo]||'':'').trim()});
   }
   D.events=recs; D.diag['イベント']='OK '+recs.length+'件'; return true;
+}
+// イベント（データベース版・2026-12-13）: event_list から読み、シート形式の行に直して ingestEvents に渡す。取れなければ従来（シート）のまま。
+async function fetchEventsDb_(force){
+  if(D.eventsLoading_||(D.eventsDbTried_&&!force)) return;
+  D.eventsLoading_=true; D.eventsDbTried_=true;
+  try{
+    const list=await reqFormRpc_('event_list');
+    const rows=[['ID','日付','イベント名','会場','対象店舗','メモ']].concat((Array.isArray(list)?list:[]).map(r=>[r.id,String(r.event_date||'').slice(0,10),r.name,r.venue||'',r.stores||'',r.memo||'']));
+    if(Array.isArray(list)&&list.length){ D.eventsDb_=false; D._evIngest=true; ingestEvents(rows); D._evIngest=false; D.eventsDb_=true; if(!targetModalOpen_()) render(); }
+  }catch(e){ /* 権限が無い・通信失敗: 従来（シート）のまま */ }
+  D.eventsLoading_=false;
 }
 // 対象日・対象店舗のイベントを返す（対象店舗のチェックが入っている店舗のみ表示。空＝全店向け）
 function eventsFor(t, storeNames){
@@ -1582,7 +1595,7 @@ function ingestSheets(sheets, partial, scope){
   const preservedDiag={};
   if(!partial){ known.forEach(k=>{ if(checkable.indexOf(k)<0 && D.diag[k]) preservedDiag[k]=D.diag[k]; }); }
   const kdKeep_=(!partial)?kdSnapshotAdTarget_():null;
-  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaDb_=false; D.tankaDbTried_=false; D.mediaFeeDb_=false; D.mediaFeeDbTried_=false; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
+  if(!partial){ D.extra={}; D.diag=preservedDiag; D.receivedKeys=Object.keys(sheets); D.ad=[]; D.adSrc=''; D.adfx=[]; D.tanka={}; D.tankaRows=[]; D.tankaDb_=false; D.tankaDbTried_=false; D.eventsDb_=false; D.eventsDbTried_=false; D.mediaFeeDb_=false; D.mediaFeeDbTried_=false; D.tankaAvg={}; D.tankaCv={}; D.rsv=[]; D.pl=[]; D.spot=[]; D.loanPrincipal=[]; D.dinii=[]; D.targets=[]; D.targetsM=[]; D.events=[]; D.storeAlias={}; D.storeParent={}; D.adMediaMaster=[]; D.adPlanMaster={}; D.adStoreMaster=[]; D.subItemMaster={}; D.mfCategoryMap={}; D.mediaFeeRows=[]; D.adPlExclude=new Set(); }  // 広告・PL・スポット人件費・借入返済元金・ダイニー・目標・対応表・親子・補助科目/MF科目対応マスタ・広告費PL除外設定はフル受信のたびに入れ替え
   else { D.receivedKeys=(D.receivedKeys||[]).concat(Object.keys(sheets)); }
   if(kdKeep_) kdRestoreAdTarget_(kdKeep_, sheets);
   if(!partial){ checkable.forEach(k=>{ if(!(k in sheets)) D.diag[k]='シート未受信（接続設定のシート名を確認）'; }); }
@@ -1623,6 +1636,7 @@ function ingestSheets(sheets, partial, scope){
     else if(isWkRepKey(key)) ingestWkReports(rows);
     else D.extra[key]=rows;
   }
+  if(!partial) fetchEventsDb_();   // イベントはデータベースから（取れなければ従来のシートのまま）
 }
 function loadSampleData(){
   D.sampleLoaded=true;   // 本番ログイン時にafterLogin()が消す（本物が届く前にサンプルを本物のように見せない）
@@ -12233,10 +12247,10 @@ window.App = {
     if(!date||!name){ msg.textContent='日付とイベント名を入力してください'; return; }
     msg.style.color='#8c8375'; msg.textContent='保存中…';
     try{
-      const d=await api({ action:'saveEvent', token:S.auth.token, id:S.modal.id||'', date, name, venue, stores, memo });
-      if(!d.ok){ msg.style.color='#b5502f'; msg.textContent=d.error||'保存に失敗しました'; return; }
+      const d=await reqFormRpc_('event_save',{ p_id:S.modal.id||'', p_date:date, p_name:name, p_venue:venue, p_stores:stores, p_memo:memo });
+      if(!d||d.ok===false){ msg.style.color='#b5502f'; msg.textContent=(d&&d.error)||'保存に失敗しました'; return; }
       S.modal=null; render(); toast('イベントを保存しました');
-      fetchData(true,{ only:['イベント'], partial:true });
+      D.eventsDb_=true; fetchEventsDb_(true);
     }catch(e){ msg.style.color='#b5502f'; msg.textContent='通信エラー: '+e.message; }
   },
   depCmtToggleAll(on){ S.depCmtAll=!!on; D.depCmtLoaded_=false; fetchDepComments_(true); },
@@ -12253,10 +12267,10 @@ window.App = {
   async deleteEventBtn(id){
     if(!confirm('このイベントを削除しますか？')) return;
     try{
-      const d=await api({ action:'deleteEvent', token:S.auth.token, id });
-      if(!d.ok){ toast(d.error||'削除に失敗しました'); return; }
+      const d=await reqFormRpc_('event_delete',{ p_id:id });
+      if(!d||d.ok===false){ toast((d&&d.error)||'削除に失敗しました'); return; }
       S.modal=null; render(); toast('イベントを削除しました');
-      fetchData(true,{ only:['イベント'], partial:true });
+      fetchEventsDb_(true);
     }catch(e){ toast('通信エラー: '+e.message); }
   },
   refresh(){ if(S.auth&&(S.auth.token||S.auth.provisional)){ fetchDataFast({ force:true }); toast('最新データを取得中…'); } else { loadSampleData(); render(); toast('サンプルデータを再読込しました（API未接続）'); } },
