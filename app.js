@@ -739,10 +739,23 @@ async function fetchTankaDb_(force){
   try{
     const list=await reqFormRpc_('tanka_list');
     const rows=[['店舗','媒体','設定単価','平均1組人数','電話CV','メモ']].concat((Array.isArray(list)?list:[]).map(r=>[r.store_name||'',r.media_name,Number(r.price)||0,r.avg_people==null?'':Number(r.avg_people),r.phone_cv==null?'':Number(r.phone_cv),r.memo||'']));
-    D.tankaDb_=false; D._tankaIngest=true; ingestTanka(rows); D._tankaIngest=false; D.tankaDb_=true;
+    if(rows.length<=1){ D.tankaEmptyDb_=true; tankaMigrateOnce_(); }   // データベースがまだ空: 初回だけ、シートの内容を移す（下）
+    else{ D.tankaDb_=false; D._tankaIngest=true; ingestTanka(rows); D._tankaIngest=false; D.tankaDb_=true; D.tankaEmptyDb_=false; }
     if(!targetModalOpen_()) render();
   }catch(e){ /* 権限が無い・通信失敗: 従来（シート）のまま */ }
   D.tankaLoading_=false;
+}
+// 初回の移行（1回きり・社長/本部のみ・自動）: データベースの単価が空で、シート由来の単価(D.tankaRows)が読めているときだけ、tanka_import で全行を入れる（既にある行は上書きしない）。
+async function tankaMigrateOnce_(){
+  if(!D.tankaEmptyDb_||D.tankaImporting_||!isAdminRole()||!(D.tankaRows||[]).length) return;
+  D.tankaImporting_=true;
+  try{
+    const rows=D.tankaRows.map(r=>({ store:r.store||'', media:r.media, price:r.price, avg:r.avg||null, cv:r.cv?(r.cv*100):null, memo:r.memo||'' }));
+    const n=await reqFormRpc_('tanka_import',{ p_rows:rows });
+    toast('単価設定をデータベースへ移行しました（'+n+'件）');
+    D.tankaEmptyDb_=false; fetchTankaDb_(true);
+  }catch(e){ /* 失敗してもシートのまま動く。次の読み込みでもう一度試す */ }
+  D.tankaImporting_=false;
 }
 // 設定単価シート（DB_単価設定: 店舗×媒体の想定客単価）。予想売上＝ネット予約人数×設定単価
 const isTankaKey=(k)=>/単価/.test(String(k))||/tanka|unit_?price/i.test(String(k));
@@ -769,7 +782,7 @@ function ingestTanka(rows){
     list.push({ store:stRaw, media:mdRaw, price:v, avg:a||0, cv:z>=1?z/100:z||0, memo:iMemo>=0?String(c[iMemo]||'').trim():'' });
   }
   if(!n){ D.diag['単価設定']='0件'; return false; }
-  D.tanka=map; D.tankaAvg=avg; D.tankaCv=cv; D.tankaRows=list; D.diag['単価設定']='OK '+n+'件'; return true;
+  D.tanka=map; D.tankaAvg=avg; D.tankaCv=cv; D.tankaRows=list; D.diag['単価設定']='OK '+n+'件'; if(!D._tankaIngest&&D.tankaEmptyDb_) setTimeout(tankaMigrateOnce_,0); return true;
 }
 // 媒体手数料設定シート（⚙媒体手数料設定: 媒体×店舗の集客手数料計算式。A-6 Phase2・2026-08-31追加）。
 // 参照モックの「予約媒体・手数料設定」モーダル・予約分析タブの媒体別テーブルの推定手数料に使う。
