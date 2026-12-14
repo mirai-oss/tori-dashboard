@@ -9188,6 +9188,27 @@ function viewAccounts(){
   });
   h+=`</tbody></table></div></div>`;
   h+=`<div class="note-box no-print">パスワードはセキュリティのため一覧に表示されません。変更する場合は「編集」からパスワード欄に新しい値を入力してください（空欄のままなら変更されません）。${live?'アカウントの実体はスプレッドシートの「アカウント」シートにあり、シート上で直接編集することもできます。':''}</div>`;
+  if(live) h+=roleDefPanel_();
+  return h;
+}
+/* ---- 役職・権限ごとの既定の編集欄（2026-12-13: シート DB_権限定義 → DB dash_role_defaults） ---- */
+function roleDefRowsFromD_(){
+  const out=[]; Object.keys(D.roleDef||{}).forEach(k=>{ const i=k.indexOf('|'); const r=D.roleDef[k]; out.push({ kind:k.slice(0,i), name:k.slice(i+1), tabs:r.tabs||'', feats:r.feats||'' }); });
+  return out;
+}
+function roleDefPanel_(){
+  if(!S.roleDefEdit) S.roleDefEdit=roleDefRowsFromD_();
+  const rows=S.roleDefEdit;
+  const inp=(i,f,w)=>`<input style="width:${w}px;font-family:var(--sans);font-size:12px;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:6px;padding:5px 8px" value="${esc(rows[i][f])}" oninput="App.roleDefSet(${i},'${f}',this.value)">`;
+  let h=`<div class="panel"><div class="panel-head"><div><h3>役職・権限ごとの既定（表示タブ・使える機能）</h3><div class="sub">アカウント個別の設定が最優先 → 次に「役職」の行 → 次に「権限」の行 → 最後にコード内の既定。空欄は上位の既定に従います。使える機能に「なし」と書くと1つも使えません。</div></div></div>
+  <div class="scroll-x"><table class="tbl"><thead><tr><th>区分</th><th>名称</th><th>表示するタブ（、区切り）</th><th>使える機能（、区切り）</th><th></th></tr></thead><tbody>`;
+  rows.forEach((r,i)=>{
+    h+=`<tr><td><select style="font-family:var(--sans);font-size:12px;color:var(--ink);background:#fff;border:1px solid var(--line2);border-radius:6px;padding:5px 8px" onchange="App.roleDefSet(${i},'kind',this.value)"><option${r.kind==='権限'?' selected':''}>権限</option><option${r.kind==='役職'?' selected':''}>役職</option></select></td>
+    <td>${inp(i,'name',110)}</td><td>${inp(i,'tabs',360)}</td><td>${inp(i,'feats',280)}</td>
+    <td><button class="icon-btn" onclick="App.roleDefDel(${i})">削除</button></td></tr>`;
+  });
+  h+=`</tbody></table></div>
+  <div class="ctrl-bar no-print"><button class="icon-btn" onclick="App.roleDefAdd()">＋ 行を追加</button><button class="icon-btn primary" onclick="App.roleDefSave()">この内容で保存</button>${S.roleDefMsg?`<span class="period-label">${esc(S.roleDefMsg)}</span>`:''}</div></div>`;
   return h;
 }
 async function loadAccounts(){
@@ -12354,6 +12375,19 @@ window.App = {
     const list=live?(S.accounts||[]):demoAccounts();
     const data=id?list.find(a=>a.id===id):null;
     S.modal={ type:'account', id:id||'', data };
+    render();
+  },
+  roleDefSet(i,f,v){ if(S.roleDefEdit&&S.roleDefEdit[i]) S.roleDefEdit[i][f]=v; S.roleDefMsg=''; },
+  roleDefAdd(){ S.roleDefEdit=(S.roleDefEdit||[]).concat([{ kind:'役職', name:'', tabs:'', feats:'' }]); S.roleDefMsg=''; render(); },
+  roleDefDel(i){ S.roleDefEdit.splice(i,1); S.roleDefMsg=''; render(); },
+  async roleDefSave(){
+    const rows=(S.roleDefEdit||[]).map(r=>({ kind:r.kind, name:String(r.name||'').trim(), tabs:String(r.tabs||'').trim(), feats:String(r.feats||'').trim() })).filter(r=>r.name);
+    S.roleDefMsg='保存中…'; render();
+    try{
+      const d=await api({ action:'saveRoleDefs', token:S.auth.token, rows:JSON.stringify(rows) });
+      if(d.ok){ ingestRoleDef(d.rows); S.roleDefEdit=null; S.roleDefMsg='保存しました（全員に反映されます）'; toast('保存しました'); }
+      else S.roleDefMsg='保存できませんでした: '+(d.error||'');
+    }catch(e){ S.roleDefMsg='通信エラー: '+e.message; }
     render();
   },
   async saveAccount(){
