@@ -3623,7 +3623,11 @@ function viewLogin(){
       <button id="li-sbtn" class="btn-login" onclick="App.ssoLogin()">🐔 統合アカウントでログイン</button>
       `:`
       <button class="btn-login" style="background:transparent;color:var(--mut2);border:1px dashed var(--mut2)" onclick="App.ssoToggle()">🐔 統合アカウント（ポータル/日報）でログイン</button>
-      `}`:''}
+      `}
+      <div style="text-align:center;font-size:12px;margin-top:12px;line-height:1.7">
+        <a href="https://mirai-oss.github.io/ns-portal/portal.html" target="_blank" rel="noopener" style="color:var(--mut2)">Googleでログイン／パスワードを忘れた方は、ポータルのログインへ</a><br>
+        <span style="color:var(--mut2);font-size:11px">※ポータルでログインしたあと、この画面を開き直すと自動で入れます</span>
+      </div>`:''}
       ${live?'':`<div class="login-note">
         <b>デモアカウント（API未接続時）</b><br>
         社長: <b>shacho / tori2026</b>　本部: <b>honbu / torihq</b><br>
