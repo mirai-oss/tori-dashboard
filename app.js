@@ -234,7 +234,8 @@ const S = {
   transferForm:null,   // {token,loading,error,stores,items,rows:[{name,qty}],date,fromStore,toStore,note,submitting,done}
                         // ?transferForm=トークン（現場向け仕入れ移動の公開フォーム・ログイン不要。2026-10-02追加）
 };
-const D = { daily:[], media:[], mediaMonthsLoaded:0, deposit:[], review:[], ad:[], adfx:[], tanka:{}, tankaRows:[], tankaAvg:{}, tankaCv:{}, pl:[], dinii:[], diniiCols:[], targets:[], targetsM:[], events:[], extra:{}, storeAlias:{}, storeParent:{}, mediaClass:{}, adMediaMaster:[], adPlanMaster:{}, adStoreMaster:[], subItemMaster:{}, mfCategoryMap:{}, holidays:null, detailData:null, detailKey:'', detailLoading:'', refDate:null, maxDate:null,
+// 2026-12-17 TK-192: 最初の空の状態を作る関数にした（ログアウト・別の人への切替で丸ごと戻すため）
+const D_INIT_=()=>({ daily:[], media:[], mediaMonthsLoaded:0, deposit:[], review:[], ad:[], adfx:[], tanka:{}, tankaRows:[], tankaAvg:{}, tankaCv:{}, pl:[], dinii:[], diniiCols:[], targets:[], targetsM:[], events:[], extra:{}, storeAlias:{}, storeParent:{}, mediaClass:{}, adMediaMaster:[], adPlanMaster:{}, adStoreMaster:[], subItemMaster:{}, mfCategoryMap:{}, holidays:null, detailData:null, detailKey:'', detailLoading:'', refDate:null, maxDate:null,
   spot:[], spotBqLoading:false, spotBqErr:'',
   loanPrincipal:[], loanBqLoading:false, loanBqErr:'', taxRate:0.34,   // A-5(2026-08-26追加): 簡易キャッシュフロー用
   wkTpl:{}, wkRep:[], wkAns:{}, wkFb:{}, roleDef:{}, depNote:{}, dailyBqLoading:false, dailyBqErr:'', plBqLoading:false, plBqErr:'', storeDirectory:null,
@@ -248,7 +249,8 @@ const D = { daily:[], media:[], mediaMonthsLoaded:0, deposit:[], review:[], ad:[
                     // 内訳が必要）には使わない＝D.dailyはこれまでどおりGAS/シート経由のまま並行して残す。
   plKd:null, plKdAt:0,
   ctPendingCount:0,   // 2026-10-03追加: 現場フォーム（仕入れ移動）の承認待ち件数。「📋現場フォーム管理」ボタンのバッジに使う
-  };  // 2026-09-18（ラウンド6 A-12）: kd_pl_monthly_summaryをSupabase直読み（全期間・
+  });  // 2026-09-18（ラウンド6 A-12）: kd_pl_monthly_summaryをSupabase直読み（全期間・
+const D = D_INIT_();
                     // 店舗×年月の1行ずつ）。現時点では検証パネル(plShadowCompareNote_)の一般化にのみ使う
                     // （本番のKPIカード・PL表はまだ従来経路のまま＝全社共通経費がkd_側に無い既知の
                     // ギャップをレーンPに確認中のため、確認が取れるまで主表示は切り替えない）。
@@ -2825,7 +2827,7 @@ async function fetchDataFast(opts){
   if(!gasOnly&&!refresh){ D.media=[]; D.mediaMonthsLoaded=0; }
   {  // 直近2分以内に読み込み済みのGAS分は、連続した再起動(タブ切替・再表示等)で読み直さない（手動更新は全て読み直す）
     const prev=D.gasLoaded_||{}, at=D.gasLoadedAt_||{}, now0=Date.now(); D.gasLoaded_={};
-    if(!(opts&&opts.force)) Object.keys(prev).forEach(k=>{ if(prev[k]&&now0-(at[k]||0)<120000) D.gasLoaded_[k]=true; });
+    if(!(opts&&(opts.force||opts.refresh))) Object.keys(prev).forEach(k=>{ if(prev[k]&&now0-(at[k]||0)<120000) D.gasLoaded_[k]=true; });
   }
   if(D.kdFullOk_){ D.gasLoaded_.daily=true; if(D.diag.deposit&&D.diag.deposit.indexOf('kd')>=0) D.gasLoaded_.deposit=true; }
   // 1) 初回描画（GAS 0本）。ここまでの間にGASを呼ばない。
@@ -2858,7 +2860,7 @@ async function fetchDataFast(opts){
   await ensureTabData_(S.tab, false, myRun, must);
   // PLタブは開く人が多く待たされやすいので、重い action:data(約20秒)より先にPL用(pl・loan)を読んでおく
   if(S.tab!=='pl'&&myTabs().includes('pl')) await ensureTabData_('pl', false, myRun, k=>k==='pl'||k==='loan'||k==='spot');
-  await gasRun_(async()=>{ if(myRun!==prefetchRun||!S.auth||!S.auth.token) return; if(!(opts&&opts.force)&&Date.now()-(D.dataAt_||0)<120000) return; const ex2=excl.slice(); if(kdOwnsDaily_()) ex2.push('daily'); if(kdOwnsDeposit_()) ex2.push('deposit'); if(D.kdPlOk_) ex2.push('PL'); if(D.kdSpotOk_) ex2.push('スポット人件費'); if(D.kdLoanOk_) ex2.push('借入返済元金'); if(D.kdAdOk_) ex2.push('広告','広告効果','広告除外設定'); if(D.kdTargetOk_) ex2.push('目標','目標月次'); await fetchData(true,{ exclude:ex2 }); D.dataAt_=Date.now(); });
+  await gasRun_(async()=>{ if(myRun!==prefetchRun||!S.auth||!S.auth.token) return; if(!(opts&&(opts.force||opts.refresh))&&Date.now()-(D.dataAt_||0)<120000) return; const ex2=excl.slice(); if(kdOwnsDaily_()) ex2.push('daily'); if(kdOwnsDeposit_()) ex2.push('deposit'); if(D.kdPlOk_) ex2.push('PL'); if(D.kdSpotOk_) ex2.push('スポット人件費'); if(D.kdLoanOk_) ex2.push('借入返済元金'); if(D.kdAdOk_) ex2.push('広告','広告効果','広告除外設定'); if(D.kdTargetOk_) ex2.push('目標','目標月次'); await fetchData(true,{ exclude:ex2 }); D.dataAt_=Date.now(); });
   await ensureTabData_(S.tab, false, myRun, k=>!must(k));
   if(myRun!==prefetchRun) return;
   if(!freshOk) await gasRun_(async()=>{ if(!S.gasSessionLost&&myRun===prefetchRun) await fetchFreshness(); });
@@ -3059,7 +3061,7 @@ async function fetchVersion(){
   try{ const v=await api({ action:'version', token:S.auth.token }); if(v&&v.ok) return v.version||''; }catch(e){}
   return null; // 未対応GAS/失敗時は null
 }
-function touchSyncBadge(){ D.lastOkAt_=Date.now(); S.lastSync=stampNow(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function touchSyncBadge(){ if(!D.refreshFailAt_&&refreshAllOk_()) D.lastOkAt_=Date.now(); S.lastSync=stampNow(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
 // 2026-10-03追加（ユーザー要望「承認依頼が来たか分かりにくいから未読バッジが欲しい」）:
 // 「📋現場フォーム管理」ボタンに承認待ち件数のバッジを出す。D.dataVersion（スプレッドシート
 // 本体の変更検知）とは別シート（DB_仕入れ移動申請）のため、syncIfChanged()のバージョン一致
@@ -3073,18 +3075,33 @@ async function fetchCtPendingCount_(){
 }
 // 2026-12-17 TK-192: 定期確認・画面に戻ったとき・保存後の合図が重なっても「読み直し」は同時に1つだけ。実行中に来た分は終わった後に1回にまとめる。
 // 読み直し中は前の数字を出したまま（空にしない）。小さく「更新中」を出し、失敗したら「◯時◯分の数字」と出す（古い数字を新しく見せない）。
-let syncBusy_=false, syncAgain_=false, syncLastStart_=0;
+let syncBusy_=false, syncAgain_=false, syncLastStart_=0, syncTimer_=null;
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
   if(syncBusy_){ syncAgain_=true; return; }
-  if(Date.now()-syncLastStart_<8000) return;   // 8秒以内の続けざまの合図は1回にまとめる
+  const wait=8000-(Date.now()-syncLastStart_);
+  if(wait>0){   // 8秒以内の続けざまの合図は捨てず、8秒たったら1回だけ読み直す（保存の合図を取りこぼさない）
+    if(!syncTimer_){ syncTimer_=setTimeout(()=>{ syncTimer_=null; syncIfChanged(); }, wait+50); }
+    return;
+  }
   syncBusy_=true; syncLastStart_=Date.now();
   try{ await syncIfChangedBody_(); }
   catch(e){ markRefreshFail_(); }
   finally{ syncBusy_=false; if(syncAgain_){ syncAgain_=false; setTimeout(syncIfChanged, 2000); } }
 }
+// 最後に「全部取れた」時刻(D.lastOkAt_)だけを表に出す。1つでも取れなかったら、その時刻のまま「◯時◯分の数字」と出す（新しい時刻にしない）。
+function refreshAllOk_(){
+  if(D.homeErr||D.dailyBqErr||D.depositBqErr||D.plBqErr||D.spotBqErr||D.loanBqErr) return false;
+  if(D.bqFallback&&Object.keys(D.bqFallback).some(k=>D.bqFallback[k])) return false;
+  return true;
+}
 function markRefreshFail_(){ D.refreshFailAt_=Date.now(); D.refreshing_=false; const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
-function setRefreshing_(on){ D.refreshing_=!!on; if(on) D.refreshFailAt_=0; else if(!D.refreshFailAt_) D.lastOkAt_=Date.now(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function setRefreshing_(on){ D.refreshing_=!!on; if(on) D.refreshFailAt_=0; const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function finishRefresh_(){   // 読み直しの終わり: 全部取れたときだけ時刻を進める
+  D.refreshing_=false;
+  if(refreshAllOk_()){ D.refreshFailAt_=0; D.lastOkAt_=Date.now(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+  else markRefreshFail_();
+}
 async function syncIfChangedBody_(){
   fetchReqPending_();   // Supabaseだけなので、GAS不調中でも更新する（申請の承認待ちバッジ）
   if(gasCooling_()) return;   // GASが連続失敗中は5分間、補助的な呼び出しを止める
@@ -3101,8 +3118,8 @@ async function syncIfChangedBody_(){
   if(v!==null && v!=='' && S.dataVersion && v===S.dataVersion){ touchSyncBadge(); return; }
   setRefreshing_(true);
   try{ await fetchDataFast({ refresh:true }); }   // 変化があったら段階読み込みで再取得（前の数字は消さず、届いた順に差し替える）
-  finally{ setRefreshing_(false); }
-  if(D.homeErr) markRefreshFail_();   // 取り直しに失敗した時は、前の数字を残したまま「◯時◯分の数字」と出す
+  catch(e){ D.homeErr=D.homeErr||'refresh_failed'; }
+  finally{ finishRefresh_(); }
 }
 function startPolling(){
   stopPolling();
@@ -3336,10 +3353,12 @@ function logoutReasonCode_(msg){
 function clearUserNumbers_(){
   try{ Object.keys(localStorage).filter(k=>k.indexOf('toriCache_')===0).forEach(k=>localStorage.removeItem(k)); }catch(e){}
   try{
-    D.daily=[]; D.deposit=[]; D.media=[]; D.pl=[]; D.ad=[]; D.review=[];
-    D.home=null; D.homeFromCache=false; D.kdCarry_=null; D.kdFullOk_=false; D.freshness=null;
-    D.depositSummaryFast=null; D.plSummaryFast=null; D.mediaSummaryFast=null; D.refreshing_=false; D.refreshFailAt_=0; D.lastOkAt_=0;
-    S.dataVersion='';
+    // D は最初の空の状態へ丸ごと戻す（消し忘れ防止）。残すのは利用者に依らない祝日表だけ。登録されていない後付けの項目（xxx_）も消す。
+    const keep={ holidays:D.holidays, wx:D.wx, wxLoading:D.wxLoading, wxErr:D.wxErr }, init=D_INIT_();
+    Object.keys(D).forEach(k=>{ delete D[k]; });
+    Object.assign(D, init, keep, { diag:{} });   // diag は起動時に {} を後から足している項目
+    S.dataVersion=''; S.lastSync=''; S.connState='demo';
+    prefetchRun++;   // 途中で読み込み中の分が、消したあとの画面へ書き込まないようにする
   }catch(e){}
 }
 function doLogout(msg){
