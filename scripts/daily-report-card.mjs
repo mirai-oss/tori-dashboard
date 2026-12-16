@@ -282,7 +282,7 @@ function buildHtml(v) {
   .tile .t{font-size:21px;color:var(--gray);font-weight:700;line-height:24px;height:24px;white-space:nowrap}
   .badge{display:inline-block;padding:3px 16px;border-radius:12px;font-size:21px;font-weight:900;color:#fff;line-height:26px;margin-top:2px}
   .badge.sm{font-size:19px;padding:0 12px;line-height:24px;margin-top:4px}
-  .g-ex{background:#127a31}.g-no{background:#6fbf73}.g-wa{background:#e07b00}.g-da{background:#d9342b}.g-un{background:#9aa3ad}
+  .g-ex{background:#127a31}.g-no{background:#1f6fd1}.g-wa{background:#e07b00}.g-da{background:#d9342b}.g-un{background:#9aa3ad}
   .refn{font-size:17px;color:var(--warn);font-weight:800;line-height:20px}
   /* 口コミ・内訳（高さ225固定） */
   .r4{display:grid;grid-template-columns:692px 1fr;column-gap:15px}
