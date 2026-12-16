@@ -177,7 +177,7 @@ async function selfCheck(data, date) {
 }
 
 // ---------- 文章（値が無い項目は書かない） ----------
-const MARK = { 'g-ex': '🟢', 'g-no': '🟢', 'g-wa': '🟡', 'g-da': '🔴' };
+const MARK = { 'g-ex': '🟢', 'g-no': '🔵', 'g-wa': '🟡', 'g-da': '🔴' };   // 優秀=緑・普通=青・要改善=黄・危険水準=赤
 const join = (list) => list.filter(Boolean).join('・');
 const signed = (n) => (n >= 0 ? '+' : '') + n + '件';
 function valueLines(r) {
