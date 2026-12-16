@@ -37,11 +37,22 @@ const OUT = args.out || '.';
 const log = (...a) => console.log('[daily-report-card]', ...a);
 
 // ---------- 1. ViewModel ----------
+// データの読み取り(vm)は、一時的な失敗に備えて最大 3 回まで取り直す（2026-12-16・全店舗日報と同じ）。保存(upload)と Slack 送信はやり直さない。
+const RETRY_WAIT_MS = Number(process.env.REPORT_RETRY_WAIT_MS || 20000);
 async function api(body) {
-  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-notify-secret': SECRET }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.ok) throw new Error(`daily-report-card ${body.action} 失敗: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`);
-  return j;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-notify-secret': SECRET }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw Object.assign(new Error(`daily-report-card ${body.action} 失敗: HTTP ${r.status} ${JSON.stringify(j).slice(0, 200)}`), { status: r.status });
+      return j;
+    } catch (e) {
+      // 合言葉の違い・店舗なし（4xx）は取り直しても同じなので、すぐ失敗にする
+      if (body.action !== 'vm' || attempt >= 3 || (e.status >= 400 && e.status < 500)) throw e;
+      console.warn(`[daily-report-card] データ取得に失敗（${attempt}/3）。${RETRY_WAIT_MS / 1000}秒後にやり直します: ${e.message}`);
+      await new Promise((res) => setTimeout(res, RETRY_WAIT_MS));
+    }
+  }
 }
 async function getVM() {
   if (args['vm-file']) return JSON.parse(fs.readFileSync(args['vm-file'], 'utf8'));
