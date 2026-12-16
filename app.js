@@ -3858,9 +3858,9 @@ function viewDash(){
   }
   const kpis=[
     { lb:(S.period==='day'?'日次':S.period==='week'?'週次':S.period==='month'?'月次':S.period==='year'?'累計':'期間')+'売上', vl:yen(Ssl), segsub:segSales, yy:y1 },
-    { lb:'原価率 (F)', vl:Ssl>0?(foodR*100).toFixed(1)+'%':'—', sub:Ssl>0?(yen(costT)+(exCurTr?' ／ 店舗間移動 '+(exCurTr<0?'▲':'+')+yen(Math.abs(exCurTr)):'')):'', yy:yF },   // 店舗間移動＝仕入の店舗間の付け替え分（移動元はマイナス・受け入れ側はプラス）。原価に含めた金額
-    { lb:'人件費率 (L)', vl:Ssl>0?(laborR*100).toFixed(1)+'%':'—', sub:Ssl>0?('PA '+yen(cur.pa)+' ／ 社員 '+yen(cur.emp)+(cur.spot?' ／ スポット '+yen(cur.spot):'')):'', yy:yL },
-    { lb:'FL合計', vl:Ssl>0?(flR*100).toFixed(1)+'%':'—', sub:uberUnlinkedFor_(selName?[selName]:sc).length?('暫定（'+uberUnlinkedFor_(selName?[selName]:sc).join('・')+'未連携）'):'', badge:(Ssl>0?flDashBadge_(selName,flR,costT,cur.labor):''), yy:yFL },
+    { ...flCard_(Ssl>0?flDashGrade_(selName,'food',foodR,costT,cur.labor):''), lb:'原価率 (F)', vl:Ssl>0?(foodR*100).toFixed(1)+'%':'—', sub:Ssl>0?(yen(costT)+(exCurTr?' ／ 店舗間移動 '+(exCurTr<0?'▲':'+')+yen(Math.abs(exCurTr)):'')):'', yy:yF },   // 店舗間移動＝仕入の店舗間の付け替え分（移動元はマイナス・受け入れ側はプラス）。原価に含めた金額
+    { ...flCard_(Ssl>0?flDashGrade_(selName,'labor',laborR,costT,cur.labor):''), lb:'人件費率 (L)', vl:Ssl>0?(laborR*100).toFixed(1)+'%':'—', sub:Ssl>0?('PA '+yen(cur.pa)+' ／ 社員 '+yen(cur.emp)+(cur.spot?' ／ スポット '+yen(cur.spot):'')):'', yy:yL },
+    { ...flCard_(Ssl>0?flDashGrade_(selName,'fl',flR,costT,cur.labor):''), lb:'FL合計', vl:Ssl>0?(flR*100).toFixed(1)+'%':'—', sub:uberUnlinkedFor_(selName?[selName]:sc).length?('暫定（'+uberUnlinkedFor_(selName?[selName]:sc).join('・')+'未連携）'):'', yy:yFL },
     { lb:'客数', vl:cnt(cur.guests)+'人', segsub:segGuests, yy:yG },
     ...(checksKpi?[checksKpi]:[]),
     { lb:'客単価', vl:yen(spend), segsub:segSpend, yy:ySp },
@@ -3884,7 +3884,7 @@ function viewDash(){
   // BQモード中は管理者にだけ分かるよう小さく表示（トグル自体は推移分析タブに一本化）
   if(isAdminRole()&&S.useBqDaily) h+=`<div class="mut" style="font-size:11px;margin:2px 0 8px">🧪 データ元: BigQuery（推移分析タブのトグルで切替）</div>`;
   h+=bqFallbackNote_('daily');
-  h+=`<div class="kpi-grid">`+kpis.map(k=>`<div class="kpi"><div class="lb">${k.lb}</div><div class="vl">${k.vl}${k.badge?`<span style="vertical-align:middle;margin-left:4px">${k.badge}</span>`:''}</div>${k.sub?`<div class="yy" style="color:#5c5348;font-weight:600;margin-bottom:2px">${k.sub}</div>`:''}${k.segsub?`<div class="yy" style="color:#7a6f5c;font-size:10.5px;margin-bottom:2px">${k.segsub}</div>`:''}<div class="yy ${k.yy.cls}">${k.yy.t}</div></div>`).join('')+`</div>`;
+  h+=`<div class="kpi-grid">`+kpis.map(k=>`<div class="kpi"${k.tone?` style="${k.tone}"`:''}><div class="lb">${k.lb}</div><div class="vl">${k.vl}${k.badge?`<span style="vertical-align:middle;margin-left:4px">${k.badge}</span>`:''}</div>${k.sub?`<div class="yy" style="color:#5c5348;font-weight:600;margin-bottom:2px">${k.sub}</div>`:''}${k.segsub?`<div class="yy" style="color:#7a6f5c;font-size:10.5px;margin-bottom:2px">${k.segsub}</div>`:''}<div class="yy ${k.yy.cls}">${k.yy.t}</div></div>`).join('')+`</div>`;
   EXPORT.push({ title:'KPI（'+r.label+(selName?'・'+selName:'・'+(sc.length===allStores().length?'全店':'担当店舗'))+'）',
     headers:['指標','値','前年比較'], rows:kpis.map(k=>[k.lb,k.vl+(k.sub?'（'+k.sub+'）':''),k.yy.t]) });
 
@@ -5739,21 +5739,32 @@ async function flViewLoad_(ym){
   try{
     const rows=await plRpc_('fl_thresholds_view',{ p_ym:ym });
     map={};
-    (rows||[]).forEach(r=>{ [r.store_name].concat(r.aliases||[]).forEach(nm=>{ map[normStore(nm)]=[Number(r.excellent_max),Number(r.normal_max),Number(r.warn_max)]; }); });
+    (rows||[]).forEach(r=>{
+      const th={ fl:r.excellent_max==null?null:[Number(r.excellent_max),Number(r.normal_max),Number(r.warn_max)], labor:r.labor?r.labor.map(Number):null, food:r.food?r.food.map(Number):null };
+      [r.store_name].concat(r.aliases||[]).forEach(nm=>{ map[normStore(nm)]=th; });
+    });
   }catch(e){ console.warn('FL評価の基準を読めませんでした',e); }
   D.flView_[ym]={ loading:false, map };
   if(map&&Object.keys(map).length&&S.tab==='dash'&&!targetModalOpen_()) render();
 }
-function flDashBadge_(storeName,ratio,cost,labor){
-  if(S.period!=='month'||!storeName||!(cost>0)||!(labor>0)) return '';
+// 指標（labor=人件費率 / food=原価率 / fl=FL比率）の評価。出せないときは ''
+function flDashGrade_(storeName,metric,ratio,cost,labor){
+  if(S.period!=='month'||!storeName) return '';
+  if(metric!=='labor'&&!(cost>0)) return '';
+  if(metric!=='food'&&!(labor>0)) return '';
   const s=periodRange().s, ym=s.getFullYear()+'-'+String(s.getMonth()+1).padStart(2,'0');
   if(!D.flView_) D.flView_={};
   const c=D.flView_[ym];
   if(!c){ D.flView_[ym]={ loading:true, map:null }; setTimeout(()=>{ flViewLoad_(ym); },0); return ''; }
-  const t=c.map&&c.map[normStore(storeName)];
+  const th=c.map&&c.map[normStore(storeName)], t=th&&th[metric];
   if(!t) return '';
-  return ' '+flBadge_(flGradeOf_(ratio,t));
+  const g=flGradeOf_(ratio,t);
+  return g==='unset'?'':g;
 }
+function flDashBadge_(storeName,ratio,cost,labor){ const g=flDashGrade_(storeName,'fl',ratio,cost,labor); return g?' '+flBadge_(g):''; }
+// KPIカードの色。濃く塗ると見づらいので、ごく薄い背景＋左端の線にする
+const FL_CARD_BG_={ excellent:'#f0f7f1', normal:'#eef4fc', warn:'#fdf4e7', danger:'#fceeed' };
+function flCard_(g){ return g?{ badge:flBadge_(g), tone:`background:${FL_CARD_BG_[g]};box-shadow:inset 5px 0 0 ${FL_GRADE_LBL_[g][1]}` }:{}; }
 
 const FL_METRICS_=[['labor','人件費率 L'],['food','原価率 F'],['fl','FL比率']];
 async function loadFlMaster_(){
