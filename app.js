@@ -4233,7 +4233,7 @@ function flPanel(cur,prev,SslIn,pSIn,exF,pExF){
   rows.forEach(x=>{ const pt=ptStr(x.r,x.pr,true);
     h+=`<tr><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${x.c};margin-right:8px"></span>${esc(x.nm)}</td><td>${yen(x.amt)}</td><td>${(x.r*100).toFixed(1)}%</td><td class="${pt.cls==='up'?'pos':pt.cls==='dn'?'neg':'mut'}">${pt.t}</td></tr>`; });
   const ptFL=ptStr(flR,pFlR,true);
-  h+=`<tr class="total"><td>FL合計</td><td>${yen(fl)}</td><td>${(flR*100).toFixed(1)}%</td><td class="${ptFL.cls==='up'?'pos':'neg'}">${ptFL.t}</td></tr>`;
+  h+=`<tr class="total"><td>FL合計</td><td>${yen(fl)}</td><td>${(flR*100).toFixed(1)}%${flDashBadge_(selStoreName(),flR,cCost,cur.labor)}</td><td class="${ptFL.cls==='up'?'pos':'neg'}">${ptFL.t}</td></tr>`;
   h+=`<tr><td>利益（FL後）</td><td class="${profit>=0?'pos':'neg'}">${yen(profit)}</td><td>${(profit/Ssl*100).toFixed(1)}%</td><td class="mut">—</td></tr>`;
   h+=`</tbody></table></div></div>`;
   EXPORT.push({ title:'FL内訳', headers:['項目','金額','比率','前年'],
@@ -4332,7 +4332,7 @@ function comparePanel(r,p,sc,selName){
       <td>${shortStoreTd(nm)}</td><td>${yen(c.sales)}</td>
       <td class="${yy.cls==='up'?'pos':yy.cls==='dn'?'neg':'mut'}">${yy.t}</td>
       <td>${fsx>0?(fr*100).toFixed(1)+'%':'—'}</td><td>${fsx>0?(lr*100).toFixed(1)+'%':'—'}</td>
-      <td class="${fl>0.6?'warn':''}">${fsx>0?(fl*100).toFixed(1)+'%':'—'}${uberUnlinkedFor_([nm]).length?'<span title="Uber Eats未連携のため暫定（分母不足で過大）" style="color:#a2803f;font-weight:700"> ※暫定</span>':''}</td>
+      <td class="${fl>0.6?'warn':''}">${fsx>0?(fl*100).toFixed(1)+'%':'—'}${uberUnlinkedFor_([nm]).length?'<span title="Uber Eats未連携のため暫定（分母不足で過大）" style="color:#a2803f;font-weight:700"> ※暫定</span>':''}${fsx>0?flDashBadge_(nm,fl,c.cost+exF,c.labor):''}</td>
       <td>${cnt(c.guests)}人</td><td>${yen(sp)}</td>
       <td>${rv?rv.star.toFixed(2):'—'}</td><td>${rv?cnt(rv.count):'—'}</td></tr>`;
     expRows.push([nm,Math.round(c.sales),yy.t,(fr*100).toFixed(1)+'%',(lr*100).toFixed(1)+'%',(fl*100).toFixed(1)+'%',Math.round(c.guests),Math.round(sp),rv?rv.star.toFixed(2):'',rv?rv.count:'']);
@@ -5731,6 +5731,30 @@ function dailySalesOf(storeSet, t){ let s=0; for(const r of D.daily){ if(r.t===t
  * 店舗×年月×指標（人件費率L・原価率F・FL比率）の3境界値（優秀≦／普通≦／要改善≦。超えると危険水準）を設定。単位は%。
  * 保存はSupabase RPC（fl_thresholds_*・内部でis_master必須）。ボタン非表示だけでなく、RPC/RLSでマスター以外は拒否される。
  * 目標値（GAS/シート）とは別データ。保存して初めて基準になる（初期提案は自動確定しない）。 */
+/* ===== 売上ダッシュボードの FL評価の札（2026-12-16 社長指示「全員の画面で公開」）=====
+ * 評価は月間の基準なので「月」表示のときだけ出す。基準は fl_thresholds_view（自分が見られる店の分だけ）から読む。
+ * 基準が未設定・読めない・原価か人件費が0（未取込）のときは何も出さない。 */
+async function flViewLoad_(ym){
+  let map=null;
+  try{
+    const rows=await plRpc_('fl_thresholds_view',{ p_ym:ym });
+    map={};
+    (rows||[]).forEach(r=>{ [r.store_name].concat(r.aliases||[]).forEach(nm=>{ map[normStore(nm)]=[Number(r.excellent_max),Number(r.normal_max),Number(r.warn_max)]; }); });
+  }catch(e){ console.warn('FL評価の基準を読めませんでした',e); }
+  D.flView_[ym]={ loading:false, map };
+  if(map&&Object.keys(map).length&&S.tab==='dash'&&!targetModalOpen_()) render();
+}
+function flDashBadge_(storeName,ratio,cost,labor){
+  if(S.period!=='month'||!storeName||!(cost>0)||!(labor>0)) return '';
+  const s=periodRange().s, ym=s.getFullYear()+'-'+String(s.getMonth()+1).padStart(2,'0');
+  if(!D.flView_) D.flView_={};
+  const c=D.flView_[ym];
+  if(!c){ D.flView_[ym]={ loading:true, map:null }; setTimeout(()=>{ flViewLoad_(ym); },0); return ''; }
+  const t=c.map&&c.map[normStore(storeName)];
+  if(!t) return '';
+  return ' '+flBadge_(flGradeOf_(ratio,t));
+}
+
 const FL_METRICS_=[['labor','人件費率 L'],['food','原価率 F'],['fl','FL比率']];
 async function loadFlMaster_(){
   try{ D.flMaster_=!!(await plRpc_('me_is_master',{})); }catch(e){ D.flMaster_=false; }
@@ -5739,6 +5763,7 @@ async function loadFlMaster_(){
 function flYm_(){ return S.flYm||((D.refDate||new Date()).getFullYear()+'-'+String((D.refDate||new Date()).getMonth()+1).padStart(2,'0')); }
 function flPrevYm_(ym){ const p=ym.split('-'); const d=new Date(+p[0],+p[1]-2,1); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 async function flLoad_(){
+  D.flView_={};
   const ym=flYm_(); D.flState={ ym, loading:true, rows:{}, missing:[], err:'' }; if(S.tSub==='fl'&&S.tab==='target') render();
   try{
     const [rows,missing]=await Promise.all([plRpc_('fl_thresholds_list',{ p_ym:ym }), plRpc_('fl_thresholds_missing',{ p_ym:ym })]);
@@ -5754,7 +5779,7 @@ function flActual_(storeName,ym){
   const c=stat(null,mS,e,storeName); const exF=plAgg(new Set([storeName]),true,mS,e,D.adPlExclude).catTotal.F; const fs=flSalesOf_(c.sales,flDvGross_(null,mS,e,storeName)); const r=flRates_(fs,c.cost+exF,c.labor);
   return r.fs>0?{ labor:r.lr, food:r.fr, fl:r.fl }:null;
 }
-function flGradeOf_(ratio,t){ if(ratio==null||!t||t.some(x=>x==null||isNaN(x))) return 'unset'; const v=ratio*100; return v<=t[0]?'excellent':v<=t[1]?'normal':v<=t[2]?'warn':'danger'; }
+function flGradeOf_(ratio,t){ if(ratio==null||!t||t.some(x=>x==null||isNaN(x))) return 'unset'; const v=Math.round(ratio*1e11)/1e9; return v<=t[0]?'excellent':v<=t[1]?'normal':v<=t[2]?'warn':'danger'; }
 const FL_GRADE_LBL_={ excellent:['優秀','#127a31'], normal:['普通','#1f6fd1'], warn:['要改善','#e07b00'], danger:['危険水準','#d9342b'], unset:['基準未設定','#9aa3ad'] };
 function flBadge_(g){ const l=FL_GRADE_LBL_[g]||FL_GRADE_LBL_.unset; return `<span style="display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;font-weight:700;color:#fff;background:${l[1]}">${l[0]}</span>`; }
 function flCur_(storeId,metric){   // 画面の入力値（下書き）→なければ保存済み
