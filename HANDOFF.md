@@ -153,6 +153,9 @@ Browser toolの`screenshot`は`window.scrollTo`を反映しないことがあり
 
 ## 5. 作業ログ
 
+### 2026-12-16 F/L/FL 評価の「普通」の色を青に（社長依頼・`app.js` v331）
+- 「優秀」（濃い緑）と「普通」（薄い緑）が見分けにくいため、「普通」を青 `#1f6fd1` に。Slack の全店舗日報の文章（🔵）と店舗別の画像日報（`scripts/`）も同日に青へそろえた。要改善（オレンジ）・危険水準（赤）は変更なし。
+
 ### 2026-11-25 Slack 日報カード（鳥一代 はなれ）の右側が切れる不具合を修正（`scripts/daily-report-card.mjs`）
 - 症状（ユーザー報告・11/23 分）: はなれの画像日報だけ、右端が切れる（本日のイベント・人件費率・売上内訳・注意バナーが途中で切れた）。他店は正常。
 - 再現: `NOTIFY_SLACK_SECRET="$(cat ~/.config/ns-portal/notify_slack_secret)" node scripts/daily-report-card.mjs --store "鳥一代 はなれ" --date 2026-11-23 --out <dir> --no-upload --no-send`（送らずに PNG だけ作れる）。

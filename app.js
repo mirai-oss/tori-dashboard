@@ -5755,7 +5755,7 @@ function flActual_(storeName,ym){
   return r.fs>0?{ labor:r.lr, food:r.fr, fl:r.fl }:null;
 }
 function flGradeOf_(ratio,t){ if(ratio==null||!t||t.some(x=>x==null||isNaN(x))) return 'unset'; const v=ratio*100; return v<=t[0]?'excellent':v<=t[1]?'normal':v<=t[2]?'warn':'danger'; }
-const FL_GRADE_LBL_={ excellent:['優秀','#127a31'], normal:['普通','#6fbf73'], warn:['要改善','#e07b00'], danger:['危険水準','#d9342b'], unset:['基準未設定','#9aa3ad'] };
+const FL_GRADE_LBL_={ excellent:['優秀','#127a31'], normal:['普通','#1f6fd1'], warn:['要改善','#e07b00'], danger:['危険水準','#d9342b'], unset:['基準未設定','#9aa3ad'] };
 function flBadge_(g){ const l=FL_GRADE_LBL_[g]||FL_GRADE_LBL_.unset; return `<span style="display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;font-weight:700;color:#fff;background:${l[1]}">${l[0]}</span>`; }
 function flCur_(storeId,metric){   // 画面の入力値（下書き）→なければ保存済み
   const d=S.flDraft&&S.flDraft[storeId+'|'+metric]; if(d) return d;
