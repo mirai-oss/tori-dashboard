@@ -2652,13 +2652,14 @@ async function freshnessFromSupabase_(){
 // GASの日次読みを省略する。旧経路へは localStorage.kd_full=0 で即戻せる。
 const KD_FULL_ = (()=>{ try{ return localStorage.getItem('kd_full')!=='0'; }catch(e){ return true; } })();
 async function dashSummaryPaged_(kind, months, extra){
-  const jwt=await portalAccessToken().catch(()=>null); if(!jwt) return null;
+  D.dashEmptyWhy_='';
+  const jwt=await portalAccessToken().catch(()=>null); if(!jwt){ D.dashEmptyWhy_='no_jwt'; return null; }
   const rows=[]; let offset=0, guard=0;
   while(guard++<8){
     const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
       body:JSON.stringify(Object.assign({ kinds:[kind], limit:5000, offset }, months?{months}:{}, extra||{})) });
     const d=await res.json().catch(()=>null);
-    if(!res.ok||!d||!d.ok) return null;
+    if(!res.ok||!d||!d.ok){ D.dashEmptyWhy_=res.status===401?'http_401':res.status===403?'http_403':res.status>=500?'http_5xx':(!res.ok?'http_'+res.status:'not_ok'); return null; }
     const part=(d.results&&d.results[kind])||d;
     rows.push(...(part.rows||[]));
     if(!part.hasMore) break;
@@ -2784,7 +2785,7 @@ async function fetchKdFull_(){
     const mw=monthsWindow();
     const months=mw===0?36:Math.min(36,bqMonthsForDaily_()||36);
     const [daily,depDaily,carry]=await Promise.all([ dashSummaryPaged_('daily',months), dashSummaryPaged_('deposit_daily',months), dashSummaryPaged_('deposit_carry',36) ]);
-    if(!daily||!daily.length){ logApiPerf_('kd_full:daily', nowMs_()-t0, false, 'empty'); return false; }
+    if(!daily||!daily.length){ logApiPerf_('kd_full:daily', nowMs_()-t0, false, daily?'zero_rows':(D.dashEmptyWhy_||'empty')); return false; }   // 空の理由を分けて記録（本当に0行／鍵なし／権限／サーバー）
     const recs=[]; let max=0;
     daily.forEach(r=>{
       const st=storeNameById_(r.store_id); const t=parseDateStr(r.date); if(!st||!t) return;
@@ -2819,14 +2820,16 @@ async function fetchDataFast(opts){
   if(!BOOT_GASLESS_) return fetchDataFastLegacy_();
   const gasOnly=!!(opts&&opts.gasOnly);   // F1-a: 二段目（GAS確定後）はSupabase直読み・初回描画をやり直さずGAS側だけ読む
   const myRun=++prefetchRun;
-  D.mediaPending=true; if(!gasOnly){ D.media=[]; D.mediaMonthsLoaded=0; }
+  const refresh=!!(opts&&opts.refresh);   // 2026-12-17 TK-192: 2回目以降の読み直し。前の数字を残す
+  if(!refresh) D.mediaPending=true;
+  if(!gasOnly&&!refresh){ D.media=[]; D.mediaMonthsLoaded=0; }
   {  // 直近2分以内に読み込み済みのGAS分は、連続した再起動(タブ切替・再表示等)で読み直さない（手動更新は全て読み直す）
     const prev=D.gasLoaded_||{}, at=D.gasLoadedAt_||{}, now0=Date.now(); D.gasLoaded_={};
     if(!(opts&&opts.force)) Object.keys(prev).forEach(k=>{ if(prev[k]&&now0-(at[k]||0)<120000) D.gasLoaded_[k]=true; });
   }
   if(D.kdFullOk_){ D.gasLoaded_.daily=true; if(D.diag.deposit&&D.diag.deposit.indexOf('kd')>=0) D.gasLoaded_.deposit=true; }
   // 1) 初回描画（GAS 0本）。ここまでの間にGASを呼ばない。
-  if(!gasOnly&&!targetModalOpen_()) render();
+  if(!gasOnly&&!refresh&&!targetModalOpen_()) render();
   // 2) Supabase直読み（GASではない）。完了しだい描画。
   const homeP_=gasOnly?null:fetchHomeApi_();
   if(!gasOnly) D.kdFullP_=homeP_.then(()=>fetchKdFull_());
@@ -3056,7 +3059,7 @@ async function fetchVersion(){
   try{ const v=await api({ action:'version', token:S.auth.token }); if(v&&v.ok) return v.version||''; }catch(e){}
   return null; // 未対応GAS/失敗時は null
 }
-function touchSyncBadge(){ S.lastSync=stampNow(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function touchSyncBadge(){ D.lastOkAt_=Date.now(); S.lastSync=stampNow(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
 // 2026-10-03追加（ユーザー要望「承認依頼が来たか分かりにくいから未読バッジが欲しい」）:
 // 「📋現場フォーム管理」ボタンに承認待ち件数のバッジを出す。D.dataVersion（スプレッドシート
 // 本体の変更検知）とは別シート（DB_仕入れ移動申請）のため、syncIfChanged()のバージョン一致
@@ -3068,8 +3071,21 @@ async function fetchCtPendingCount_(){
     if(d.ok){ D.ctPendingCount=d.rows.length; if(!S.modal) render(); }
   }catch(e){ /* 失敗時は直前の値を維持（バッジが誤って消えないように） */ }
 }
+// 2026-12-17 TK-192: 定期確認・画面に戻ったとき・保存後の合図が重なっても「読み直し」は同時に1つだけ。実行中に来た分は終わった後に1回にまとめる。
+// 読み直し中は前の数字を出したまま（空にしない）。小さく「更新中」を出し、失敗したら「◯時◯分の数字」と出す（古い数字を新しく見せない）。
+let syncBusy_=false, syncAgain_=false, syncLastStart_=0;
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
+  if(syncBusy_){ syncAgain_=true; return; }
+  if(Date.now()-syncLastStart_<8000) return;   // 8秒以内の続けざまの合図は1回にまとめる
+  syncBusy_=true; syncLastStart_=Date.now();
+  try{ await syncIfChangedBody_(); }
+  catch(e){ markRefreshFail_(); }
+  finally{ syncBusy_=false; if(syncAgain_){ syncAgain_=false; setTimeout(syncIfChanged, 2000); } }
+}
+function markRefreshFail_(){ D.refreshFailAt_=Date.now(); D.refreshing_=false; const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function setRefreshing_(on){ D.refreshing_=!!on; if(on) D.refreshFailAt_=0; else if(!D.refreshFailAt_) D.lastOkAt_=Date.now(); const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+async function syncIfChangedBody_(){
   fetchReqPending_();   // Supabaseだけなので、GAS不調中でも更新する（申請の承認待ちバッジ）
   if(gasCooling_()) return;   // GASが連続失敗中は5分間、補助的な呼び出しを止める
   if(BOOT_GASLESS_) gasRun_(()=>fetchCtPendingCount_()); else fetchCtPendingCount_();   // D.dataVersionとは無関係の別シートなので、下のmodalガード・バージョン一致スキップより前に確認する（直列）
@@ -3083,7 +3099,10 @@ async function syncIfChanged(){
   const v=await gasRun_(()=>fetchVersion());
   // 確実に「変化なし」と分かった時だけ重い読込をスキップ。versionが取れない古いGASでは従来通りフル取得。
   if(v!==null && v!=='' && S.dataVersion && v===S.dataVersion){ touchSyncBadge(); return; }
-  await fetchDataFast();   // 変化があったら段階読み込みで再取得（軽いものを先に反映）
+  setRefreshing_(true);
+  try{ await fetchDataFast({ refresh:true }); }   // 変化があったら段階読み込みで再取得（前の数字は消さず、届いた順に差し替える）
+  finally{ setRefreshing_(false); }
+  if(D.homeErr) markRefreshFail_();   // 取り直しに失敗した時は、前の数字を残したまま「◯時◯分の数字」と出す
 }
 function startPolling(){
   stopPolling();
@@ -3304,7 +3323,28 @@ function afterLogin(){
   }
   if(!BOOT_GASLESS_) fetchCtPendingCount_();   // BOOT_GASLESS_中はfetchDataFast()の直列の最後で取得する   // 2026-10-03追加: ログイン直後にも承認待ちバッジを取得しておく
 }
+// 2026-12-17 TK-192: 追い出した「理由の種類」だけを記録（個人情報・鍵なし）。ログイン切れが実際に何件あるかを後で数えられるようにする。
+function logoutReasonCode_(msg){
+  const m=String(msg||'');
+  if(!m) return 'manual';
+  if(m.indexOf('有効期限')>=0) return 'session_expired';
+  if(m.indexOf('無効化')>=0||m.indexOf('対応するダッシュボードアカウント')>=0) return 'account_denied';
+  if(m.indexOf('接続を解除')>=0) return 'disconnect';
+  return 'other';
+}
+// ログアウト・別の人への切り替えで、前の人の数字（画面の中・ブラウザの控え）を残さない
+function clearUserNumbers_(){
+  try{ Object.keys(localStorage).filter(k=>k.indexOf('toriCache_')===0).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+  try{
+    D.daily=[]; D.deposit=[]; D.media=[]; D.pl=[]; D.ad=[]; D.review=[];
+    D.home=null; D.homeFromCache=false; D.kdCarry_=null; D.kdFullOk_=false; D.freshness=null;
+    D.depositSummaryFast=null; D.plSummaryFast=null; D.mediaSummaryFast=null; D.refreshing_=false; D.refreshFailAt_=0; D.lastOkAt_=0;
+    S.dataVersion='';
+  }catch(e){}
+}
 function doLogout(msg){
+  try{ logApiPerf_('logout', 0, false, logoutReasonCode_(msg)); }catch(e){}
+  clearUserNumbers_();
   if(S.auth&&S.auth.token){ api({action:'logout',token:S.auth.token}).catch(()=>{}); }
   try{ localStorage.removeItem(ACCT_CACHE_KEY_); }catch(e){}   // F1-a: 確定アカウントの控えは共有PC対策としてログアウト時に消す
   S.auth=null; stopPolling();
@@ -3502,8 +3542,13 @@ function freshnessLine(){
     return (d2.getMonth()+1)+'/'+d2.getDate()+' '+String(d2.getHours()).padStart(2,'0')+':'+String(d2.getMinutes()).padStart(2,'0'); };
   return `<div class="mut" style="font-size:11px;margin-top:2px">データ同期: ${esc(dt(f.syncedAt))}${f.syncedOk===false?' ⚠️':(f.syncedAt?' ✅':'')}</div>`;
 }
+function refreshNote_(){
+  if(D.refreshing_) return ' <span style="color:#a2803f;font-size:11px">更新中…</span>';
+  if(D.refreshFailAt_){ const d=new Date(D.lastOkAt_||D.refreshFailAt_); const hm=String(d.getHours())+'時'+String(d.getMinutes()).padStart(2,'0')+'分'; return ` <span style="color:#b5502f;font-size:11px">更新できませんでした（${hm}の数字を表示中）</span>`; }
+  return '';
+}
 function connBadge(){
-  if(S.connState==='live') return `<span class="st-live">● データ連携中</span>（自動更新）<br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
+  if(S.connState==='live') return refreshNote_()+ `<span class="st-live">● データ連携中</span>（自動更新）<br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
   if(S.connState==='livewarn') return `<span style="color:#b5502f">● 連携中（データ未取込）</span><br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
   if(S.connState==='connecting'&&D.dailyProvisional) return `<span style="color:#a2803f">● 集計済みデータで表示中</span>（詳細を更新しています）`;
   if(S.connState==='connecting'){
