@@ -3860,7 +3860,7 @@ function viewDash(){
     { lb:(S.period==='day'?'日次':S.period==='week'?'週次':S.period==='month'?'月次':S.period==='year'?'累計':'期間')+'売上', vl:yen(Ssl), segsub:segSales, yy:y1 },
     { lb:'原価率 (F)', vl:Ssl>0?(foodR*100).toFixed(1)+'%':'—', sub:Ssl>0?(yen(costT)+(exCurTr?' ／ 店舗間移動 '+(exCurTr<0?'▲':'+')+yen(Math.abs(exCurTr)):'')):'', yy:yF },   // 店舗間移動＝仕入の店舗間の付け替え分（移動元はマイナス・受け入れ側はプラス）。原価に含めた金額
     { lb:'人件費率 (L)', vl:Ssl>0?(laborR*100).toFixed(1)+'%':'—', sub:Ssl>0?('PA '+yen(cur.pa)+' ／ 社員 '+yen(cur.emp)+(cur.spot?' ／ スポット '+yen(cur.spot):'')):'', yy:yL },
-    { lb:'FL合計', vl:Ssl>0?(flR*100).toFixed(1)+'%':'—', sub:uberUnlinkedFor_(selName?[selName]:sc).length?('暫定（'+uberUnlinkedFor_(selName?[selName]:sc).join('・')+'未連携・評価なし）'):'', yy:yFL },
+    { lb:'FL合計', vl:Ssl>0?(flR*100).toFixed(1)+'%':'—', sub:uberUnlinkedFor_(selName?[selName]:sc).length?('暫定（'+uberUnlinkedFor_(selName?[selName]:sc).join('・')+'未連携）'):'', badge:(Ssl>0?flDashBadge_(selName,flR,costT,cur.labor):''), yy:yFL },
     { lb:'客数', vl:cnt(cur.guests)+'人', segsub:segGuests, yy:yG },
     ...(checksKpi?[checksKpi]:[]),
     { lb:'客単価', vl:yen(spend), segsub:segSpend, yy:ySp },
@@ -3884,7 +3884,7 @@ function viewDash(){
   // BQモード中は管理者にだけ分かるよう小さく表示（トグル自体は推移分析タブに一本化）
   if(isAdminRole()&&S.useBqDaily) h+=`<div class="mut" style="font-size:11px;margin:2px 0 8px">🧪 データ元: BigQuery（推移分析タブのトグルで切替）</div>`;
   h+=bqFallbackNote_('daily');
-  h+=`<div class="kpi-grid">`+kpis.map(k=>`<div class="kpi"><div class="lb">${k.lb}</div><div class="vl">${k.vl}</div>${k.sub?`<div class="yy" style="color:#5c5348;font-weight:600;margin-bottom:2px">${k.sub}</div>`:''}${k.segsub?`<div class="yy" style="color:#7a6f5c;font-size:10.5px;margin-bottom:2px">${k.segsub}</div>`:''}<div class="yy ${k.yy.cls}">${k.yy.t}</div></div>`).join('')+`</div>`;
+  h+=`<div class="kpi-grid">`+kpis.map(k=>`<div class="kpi"><div class="lb">${k.lb}</div><div class="vl">${k.vl}${k.badge?`<span style="vertical-align:middle;margin-left:4px">${k.badge}</span>`:''}</div>${k.sub?`<div class="yy" style="color:#5c5348;font-weight:600;margin-bottom:2px">${k.sub}</div>`:''}${k.segsub?`<div class="yy" style="color:#7a6f5c;font-size:10.5px;margin-bottom:2px">${k.segsub}</div>`:''}<div class="yy ${k.yy.cls}">${k.yy.t}</div></div>`).join('')+`</div>`;
   EXPORT.push({ title:'KPI（'+r.label+(selName?'・'+selName:'・'+(sc.length===allStores().length?'全店':'担当店舗'))+'）',
     headers:['指標','値','前年比較'], rows:kpis.map(k=>[k.lb,k.vl+(k.sub?'（'+k.sub+'）':''),k.yy.t]) });
 
