@@ -15,9 +15,9 @@ const mk = (impl) => {
   const timers = [];
   const ctx = { S: { auth: { token: 't' }, dataVersion: 'v' }, document: { querySelector: () => null }, prefetchRun: 0,
     localStorage: Object.defineProperty({ toriCache_home_api: '{}', other: '1' }, 'removeItem', { value(k) { delete this[k]; } }),
-    calls: 0, connBadge: () => '', setTimeout: (f, ms) => { const h = { f, ms }; timers.push(h); return h; }, timers, now: Date.now() };
+    impl, calls: 0, connBadge: () => '', setTimeout: (f, ms) => { const h = { f, ms }; timers.push(h); return h; }, timers, now: Date.now() };
   const f = new Function('ctx', `with(ctx){ ${dinit}; ${block}; ${helpers}; ${refreshNote}; ${clr}; ctx.D = D_INIT_(); D = ctx.D;
-    var syncIfChangedBody_ = async()=>{ calls++; setRefreshing_(true); try{ await impl(ctx); }catch(e){ D.homeErr=D.homeErr||'x'; } finally{ finishRefresh_(); } };
+    var syncIfChangedBody_ = async()=>{ calls++; setRefreshing_(true); try{ await ctx.impl(ctx); }catch(e){ D.homeErr=D.homeErr||'x'; } finally{ finishRefresh_(); } };
     return { syncIfChanged, refreshNote_, markRefreshFail_, setRefreshing_, finishRefresh_, refreshAllOk_, logoutReasonCode_, clearUserNumbers_, touchSyncBadge: ()=>{ if(!D.refreshFailAt_&&refreshAllOk_()) D.lastOkAt_=Date.now(); } }; }`.replace('D = ctx.D;', ''));
   return Object.assign(ctx, f(ctx));
 };
@@ -43,4 +43,15 @@ const t0 = new Date(2026, 11, 16, 10, 5).getTime();
   eq([c.D.daily.length, c.D.home, c.D.kdFullOk_, c.D.kdCarry_, c.D.dailyKd, c.D.plKd, c.D.targets.length, c.D.newThing_, c.S.dataVersion], [0, null, undefined, undefined, null, null, 0, undefined, ''], 'D の分析・目標・後付けの項目まで空に戻る');
   eq(c.D.holidays, { h: 1 }, '祝日表だけは残す'); eq(c.D.diag, {}, 'diag は空の {} に戻る'); eq(c.prefetchRun, 1, '途中の読み込みを無効にする');
   eq(Object.keys(c.localStorage), ['other'], 'toriCache_ の控えが消える（他は残る）'); }
+// ④ ブラウザの控えは利用者の番号つき: 違う人・番号が分からないときは使わない
+{
+  const body = cut('function cacheUser_', 'function cacheSave_') + cut('function cacheSave_', '/* ---------------- 明細分析');
+  const jwt = (sub) => 'h.' + Buffer.from(JSON.stringify({ sub })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') + '.s';
+  const mkc = () => { const store = {}; const ls = { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } };
+    const ctx = { localStorage: ls, PORTAL_LS_KEY: 'p', CACHE_TTL_MS: 1e9, atob: (s) => Buffer.from(s, 'base64').toString('binary'), escape, decodeURIComponent, portalSession: () => ctx._s, _s: null };
+    return Object.assign(ctx, new Function('ctx', `with(ctx){ ${body}; return { cacheLoad_, cacheSave_ }; }`)(ctx)); };
+  const c = mkc(); c._s = { at: jwt('user-A') }; c.cacheSave_('home_api', { n: 1 });
+  eq(c.cacheLoad_('home_api'), { n: 1 }, '同じ人なら控えを使う');
+  c._s = { at: jwt('user-B') }; eq(c.cacheLoad_('home_api'), null, '違う人の控えは使わない');
+  c._s = null; eq(c.cacheLoad_('home_api'), null, 'ログインの番号が分からないときは使わない'); }
 console.log(`${ok} ok / ${ng} NG`); process.exit(ng ? 1 : 0);

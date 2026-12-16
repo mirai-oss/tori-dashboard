@@ -4640,17 +4640,20 @@ function viewDowCompare(){
 // 新しいキーへ切り替わった瞬間はまず「前回（別条件）の結果」をそのまま出し続け、裏で新しい
 // データを取りに行って届き次第すり替える（真っ白にしない・体感を0秒にする）。
 const CACHE_TTL_MS=30*60*1000; // 30分より古いキャッシュは初期表示に使わない（さすがに古すぎる）
+// 2026-12-17 TK-192: 控えには利用者の番号(ポータルのuid・メール等は入れない)を付け、違う人・分からないときは使わない（ログアウトせずに切れた/閉じた後に別の人が開いても前の人の数字が出ない）
+function cacheUser_(){ try{ const s=portalSession(); if(!s||!s.at) return ''; const b=String(s.at).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'); const j=JSON.parse(decodeURIComponent(escape(atob(b+'==='.slice((b.length+3)%4))))); return j&&j.sub?String(j.sub):''; }catch(e){ return ''; } }   // いまのログインのユーザー番号(JWTのsub)だけを使う
 function cacheLoad_(key){
   try{
     const raw=localStorage.getItem('toriCache_'+key);
     if(!raw) return null;
     const o=JSON.parse(raw);
     if(!o||typeof o.t!=='number'||Date.now()-o.t>CACHE_TTL_MS) return null;
+    const u=cacheUser_(); if(!u||o.u!==u) return null;
     return o.data;
   }catch(e){ return null; }
 }
 function cacheSave_(key, data){
-  try{ localStorage.setItem('toriCache_'+key, JSON.stringify({ data, t:Date.now() })); }catch(e){ /* 容量超過等は無視（キャッシュ無しで従来どおり動く） */ }
+  try{ localStorage.setItem('toriCache_'+key, JSON.stringify({ data, t:Date.now(), u:cacheUser_() })); }catch(e){ /* 容量超過等は無視（キャッシュ無しで従来どおり動く） */ }
 }
 
 /* ---------------- 明細分析（BigQuery連携：時間帯別・商品別） ---------------- */
