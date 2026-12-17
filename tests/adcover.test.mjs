@@ -29,11 +29,16 @@ const adr = (y, m, st, cost) => ({ t: T(y, m), store: st, cost, media: '食べ�
 { const c = mk([], [adr(2026, 3, 'A', 5000)]); eq(c.adCoverage_(S, ...range(2026, 3)).any, false, '3月は出さない'); }
 { const c = mk([plr(2026, 5, 'A', 1000)], []); eq(c.adCoverage_(S, ...range(2026, 5)).any, false, '5月(8月より前)は出さない'); }
 // ⑤ 今月(12月)でPLに請求がまだ無い → 「まだ登録の途中」・0円や十分に見せない
-{ const c = mk([], [adr(2026, 12, 'A', 300)]); const r = c.adCoverage_(S, ...range(2026, 12)); eq([r.wait, r.partial.length, r.any], [['2026-12'], 0, true], '今月PL無し=登録の途中'); }
+{ const c = mk([plr(2026, 9, 'A', 1000)], [adr(2026, 12, 'A', 300)]); const r = c.adCoverage_(S, ...range(2026, 12)); eq([r.wait, r.partial.length, r.any], [['2026-12'], 0, true], '今月PL無し=登録の途中'); }
 // ⑥ 古い月でPLもadも無い → 何も出さない
 { const c = mk([plr(2026, 9, 'A', 1000)], [adr(2026, 9, 'A', 1000)]); eq(c.adCoverage_(S, ...range(2026, 10)).any, false, '10月(古い・どちらも無し)は出さない'); }
 // ⑦ PLを読めなかった(今月・先月)
 { const c = mk([], [adr(2026, 12, 'A', 300)], false); eq(c.adCoverage_(S, ...range(2026, 12)).plUnread, true, 'PL未読=確認できない'); }
+// ⑦b PLの行が1件も届かない人(権限なし): 9月・10月でも「確認できません・参考」を必ず出す（帯が出ないことは無い）
+{ const c = mk([], [adr(2026, 9, 'A', 300), adr(2026, 10, 'A', 300)], false, ['dash', 'ad']); const r = c.adCoverage_(S, new Date(2026, 8, 1).getTime(), new Date(2026, 9, 31).getTime());
+  const h = c.adCoverageBandHtml_(r);
+  eq([r.plUnreadMonths, /この画面では広告費が足りているか確認できません/.test(h), /参考/.test(h), /PLを読み込めなかった/.test(h)], [['2026-09', '2026-10'], true, true, false], 'PL行が空の人は9・10月も確認できませんと出す'); }
+{ const c = mk([], [], true, ['dash', 'ad']); eq(c.adCoverage_(S, ...range(2026, 3)).any, false, 'PL行が空でも8月より前は出さない'); }
 // ⑧ PLを見られない人: 割合・金額を出さず、一般文だけ
 { const pl = [plr(2026, 9, 'A', 1000)], ad = [adr(2026, 9, 'A', 250)];
   const withPl = mk(pl, ad, true, ['pl']); const w = withPl.adCoverageBandHtml_(withPl.adCoverage_(S, ...range(2026, 9)));

@@ -5441,7 +5441,7 @@ const AD_PL_ITEM_='広告宣伝費';
 function adYm_(t){ const d=new Date(t); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
 // 範囲(mS〜mE・日付ms)の月ごとに判定。戻り値 { partial:[{ym,stores,ratio}], wait:[ym], plUnread:bool, flagStores:Set(親店舗名), any:bool }
 function adCoverage_(scopeSet, mS, mE){
-  const out={ partial:[], wait:[], plUnread:false, flagStores:new Set(), any:false };
+  const out={ partial:[], wait:[], plUnread:false, plUnreadMonths:[], flagStores:new Set(), any:false };
   const now=new Date(), curYm=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
   const prevD=new Date(now.getFullYear(),now.getMonth()-1,1), prevYm=prevD.getFullYear()+'-'+String(prevD.getMonth()+1).padStart(2,'0');
   const yms=[]; { let d=new Date(mS); d=new Date(d.getFullYear(),d.getMonth(),1); const end=new Date(mE);
@@ -5449,7 +5449,7 @@ function adCoverage_(scopeSet, mS, mE){
   const targets=yms.filter(y2=>y2>=AD_PL_FROM_);
   if(!targets.length) return out;
   const tset=new Set(targets);
-  const plOk=!!(D.kdPlOk_||(D.pl&&D.pl.length));
+  const plOk=!!(D.pl&&D.pl.length);   // PLの行が1件も届かない人（PLの権限が無い・読めない）は判定できない
   const rc={};
   const par=(nm)=>{ if(!nm) return ''; const r=(nm in rc)?rc[nm]:(rc[nm]=resolveStoreEx(nm)); return r&&scopeSet.has(r.parent)?r.parent:null; };
   const pl={}, ad={};   // 'ym|親店舗' → 金額
@@ -5468,7 +5468,7 @@ function adCoverage_(scopeSet, mS, mE){
   }
   targets.forEach(ym=>{
     const recent=(ym===curYm||ym===prevYm);
-    if(!plOk){ if(recent){ out.plUnread=true; out.any=true; } return; }
+    if(!plOk){ out.plUnread=true; out.plUnreadMonths.push(ym); out.any=true; return; }   // 権限が無い人も含め、比べられる月は全て「確認できません」
     let plSum=0, adSum=0, n=0;
     scopeSet.forEach(pn=>{
       const pv=pl[ym+'|'+pn]||0, av=ad[ym+'|'+pn]||0;
@@ -5493,7 +5493,7 @@ function adCoverageBandHtml_(cov){
     rows.push(`<b>${cov.wait.map(ml).join('・')}分は、まだ登録の途中です。</b>請求書がPLにまだ入っていないため、広告費が足りているか確認できません。この月の費用・CPA・ROASは<b>参考</b>です。`);
   }
   if(cov.plUnread){
-    rows.push(`<b>PLを読み込めなかったため、広告費が足りているか確認できません。</b>この画面の費用・CPA・ROASは<b>参考</b>です。`);
+    rows.push(`<b>${cov.plUnreadMonths.map(ml).join('・')}分は、この画面では広告費が足りているか確認できません。</b>費用・CPA・ROASは実際より良く（安く）出ている場合があります。<b>参考</b>です。`);
   }
   return `<div class="note-box" style="border-color:#e6cf8f;background:#fff8e1;color:#5c4a14;margin-bottom:12px" data-ad-cover="1">`
     +`<b style="color:#8a6100">⚠ 広告費が未登録・一部のみの月があります</b><br>`+rows.join('<br>')+`</div>`;
@@ -5638,9 +5638,11 @@ function viewAd(){
       <b>予約分析（曜日別・当日予約の時刻）</b> ← 管理シートの「💾予約DB」タブ（予約一覧CSVをそのまま貼り付け。タブはGAS更新で自動作成）
     </div></div>`;
   // KPIカード
-  const kA=mom(cur.ad,prv.ad,true), kN=mom(cur.medNet,prv.medNet,false);
+  let kA=mom(cur.ad,prv.ad,true); const kN=mom(cur.medNet,prv.medNet,false);
+  const refPrev=adCoverage_(scopeSet,pS,pE).any;   // 前の月が不足なら、広告費の前月比も当てにならない
   let kR=pRoas>0?{t:'前月 '+pRoas.toFixed(1)+'倍',cls:roas>=pRoas?'up':'dn'}:{t:'前月 —',cls:'mut'};
   let kP={t:'差引利益 '+(profit>=0?'':'▲')+yen(Math.abs(profit)).slice(1)+'円',cls:profit>=0?'up':'dn'};
+  if(refAll||refPrev){ kA={t:'参考：'+kA.t,cls:'mut'}; }   // 広告費が減って良く見える誤りを防ぐ。媒体経由売上の前月比はそのまま
   if(refAll){ kR={t:'参考（広告費が未登録・一部のみ）',cls:'mut'}; kP={t:'参考：差引利益 '+(profit>=0?'':'▲')+yen(Math.abs(profit)).slice(1)+'円',cls:'mut'}; }   // 良し悪しの色・前月比の判定を出さない
   h+=`<div class="kpi-grid">
     <div class="kpi"><div class="lb">広告費（${esc(mLabel)}）</div><div class="vl">${yen(cur.ad)}</div><div class="yy ${kA.cls}">${kA.t}</div></div>
