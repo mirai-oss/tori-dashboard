@@ -3077,8 +3077,20 @@ async function fetchCtPendingCount_(){
 // 読み直し中は前の数字を出したまま（空にしない）。小さく「更新中」を出し、失敗したら「◯時◯分の数字」と出す（古い数字を新しく見せない）。
 let syncBusy_=false, syncAgain_=false, syncLastStart_=0, syncTimer_=null;
 const SYNC_MAX_MS_=180000;
+// 失敗が続く間は読み直しの間隔を 60秒→2分→4分→8分 とのばし、成功したら60秒に戻す（遅いときに全部の読み直しを重ねて負担を増やさない・TK-193）。
+// タブに戻ったとき・保存の合図も同じ間隔を守る。人が「↻ 更新」を押したときだけは、すぐ1回読み直す（App.refresh は syncIfChanged を通らない）。
+const SYNC_BACKOFF_S_=[60,120,240,480];
+let syncFails_=0, syncNextAt_=0;
+function syncResult_(ok){
+  if(ok){ syncFails_=0; syncNextAt_=0; return; }
+  syncFails_++;
+  const sec=SYNC_BACKOFF_S_[Math.min(syncFails_,SYNC_BACKOFF_S_.length-1)];
+  syncNextAt_=Date.now()+sec*1000*(0.9+Math.random()*0.2);   // ±10%ずらして、全員が同じ秒に重ならないようにする
+}
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
+  if(document.hidden) return;                 // 裏に隠れているタブは重い読み直しをしない（見える状態に戻ったとき、visibilitychange で1回だけ確認する）
+  if(Date.now()<syncNextAt_) return;           // 失敗が続いている間は、のばした間隔が来るまで読み直さない
   if(syncBusy_){ syncAgain_=true; return; }
   const wait=8000-(Date.now()-syncLastStart_);
   if(wait>0){   // 8秒以内の続けざまの合図は捨てず、8秒たったら1回だけ読み直す（保存の合図を取りこぼさない）
@@ -3091,7 +3103,7 @@ async function syncIfChanged(){
     // 上限の時間(3分)で必ず終わる: 返事が来ないまま止まっても syncBusy_ が下り、次の読み直しが止まらない
     await Promise.race([ syncIfChangedBody_(), new Promise((_,rej)=>{ capT=setTimeout(()=>rej(new Error('sync_timeout')), SYNC_MAX_MS_); }) ]);
   }
-  catch(e){ markRefreshFail_(); }
+  catch(e){ markRefreshFail_(); syncResult_(false); }
   finally{ if(capT) clearTimeout(capT); syncBusy_=false; if(syncAgain_){ syncAgain_=false; setTimeout(syncIfChanged, 2000); } }
 }
 // 最後に「全部取れた」時刻(D.lastOkAt_)だけを表に出す。1つでも取れなかったら、その時刻のまま「◯時◯分の数字」と出す（新しい時刻にしない）。
@@ -3118,21 +3130,32 @@ async function syncIfChangedBody_(){
   // 同期を止め、閉じたら次のポーリング/タブ復帰時に自動で再開する（入力中のデータが失われない
   // ようにするのが目的で、多少データが古いまま見える時間ができるのはこの間だけの許容範囲）。
   if(S.modal) return;
+  // 直前の読み直しが失敗している間は、まず軽い1本(keiei-api-home)だけ試し、通ってから重い読み直しをする。
+  // 通らなければ前の数字を残したまま(「◯時◯分の数字」の表示)、間隔をのばして終わる＝一部だけ新しい数字が混ざらない。
+  if(syncFails_>0){
+    setRefreshing_(true);
+    D.homeErr='';
+    let ok=false; try{ await fetchHomeApi_(); ok=!D.homeErr; }catch(e){ ok=false; }
+    if(!ok){ D.homeErr=D.homeErr||'probe_failed'; markRefreshFail_(); syncResult_(false); return; }
+  }
   const v=await gasRun_(()=>fetchVersion());
   // 確実に「変化なし」と分かった時だけ重い読込をスキップ。versionが取れない古いGASでは従来通りフル取得。
-  if(v!==null && v!=='' && S.dataVersion && v===S.dataVersion){ touchSyncBadge(); return; }
+  // 直前の読み直しが失敗していたときは、版が同じでも取り直す（取れていない分が残っているため）。
+  if(!syncFails_ && v!==null && v!=='' && S.dataVersion && v===S.dataVersion){ touchSyncBadge(); return; }
   setRefreshing_(true);
   try{ await fetchDataFast({ refresh:true }); }   // 変化があったら段階読み込みで再取得（前の数字は消さず、届いた順に差し替える）
   catch(e){ D.homeErr=D.homeErr||'refresh_failed'; }
-  finally{ finishRefresh_(); }
+  finally{ finishRefresh_(); syncResult_(refreshAllOk_()); }
 }
 function startPolling(){
   stopPolling();
   if(!S.auth||!S.auth.token) return;
   const sec=Math.max(20, Number(localStorage.getItem(LS.poll)||60));
-  pollTimer=setInterval(syncIfChanged, sec*1000);
+  // 画面ごとに少しずらす: 最初の1回は 0.5〜1.1倍の間のランダム・以降も毎回 ±10%（全員が同じ秒に重ならないように）
+  const tick=(first)=>{ pollTimer=setTimeout(()=>{ syncIfChanged(); if(S.auth&&S.auth.token) tick(false); }, sec*1000*(first?(0.5+Math.random()*0.6):(0.9+Math.random()*0.2))); };
+  tick(true);
 }
-function stopPolling(){ if(pollTimer){ clearInterval(pollTimer); pollTimer=null; } }
+function stopPolling(){ if(pollTimer){ clearTimeout(pollTimer); clearInterval(pollTimer); pollTimer=null; } }
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&S.auth&&S.auth.token) syncIfChanged(); });
 
 /* ---------------- 認証 ---------------- */
@@ -12506,7 +12529,7 @@ window.App = {
       fetchEventsDb_(true);
     }catch(e){ toast('通信エラー: '+e.message); }
   },
-  refresh(){ if(S.auth&&(S.auth.token||S.auth.provisional)){ fetchDataFast({ force:true }); toast('最新データを取得中…'); } else { loadSampleData(); render(); toast('サンプルデータを再読込しました（API未接続）'); } },
+  refresh(){ if(S.auth&&(S.auth.token||S.auth.provisional)){ fetchDataFast({ force:true }).then(()=>syncResult_(refreshAllOk_()),()=>syncResult_(false)); toast('最新データを取得中…'); } else { loadSampleData(); render(); toast('サンプルデータを再読込しました（API未接続）'); } },
   csv: downloadCsv,
   pdf: downloadPdf,
   openConnect(){ if(S.auth && S.auth.account.role!=='社長'){ toast('接続設定は社長のみ変更できます'); return; } S.modal='connect'; render(); },
