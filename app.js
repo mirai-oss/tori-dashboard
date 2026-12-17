@@ -3198,6 +3198,57 @@ function startPolling(){
 function stopPolling(){ if(pollTimer){ clearTimeout(pollTimer); clearInterval(pollTimer); pollTimer=null; } }
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&S.auth&&S.auth.token) syncIfChanged(); });
 
+/* ---------------- 新しい版のお知らせ ----------------
+   コード(app.js)の入れ替えは、ページを開き直したときしか起きない。開きっぱなしの画面が古い版のまま気づかれないのを防ぐ。
+   ・10分に1回くらい(±10%)・隠れているタブでは見ない・index.html だけを読む(DBは使わない)
+   ・自動では読み直さない（入力中の内容が消えないよう、人が押したときだけ）
+   ・画面の隅に今の版(例: v336)を小さく出す。お知らせは画面の再描画で消えない別の要素。 */
+const VER_CHECK_MS_=600000;
+let verLastAt_=0, verTimer_=null, verNewer_=0;
+function appVerNum_(){ const m=String(APP_VER_).match(/\d+/); return m?+m[0]:0; }
+function verBadgeEnsure_(){
+  if(typeof document==='undefined'||!document.body) return null;
+  let el=document.getElementById('ns-ver-badge');
+  if(!el){
+    el=document.createElement('div'); el.id='ns-ver-badge';
+    el.style.cssText='position:fixed;right:6px;bottom:4px;z-index:50;font:11px/1.2 sans-serif;color:#8a8a8a;pointer-events:none;user-select:none';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+function verNoticeShow_(newer){
+  if(typeof document==='undefined'||!document.body) return;
+  verNewer_=newer;
+  let el=document.getElementById('ns-ver-notice');
+  if(!el){
+    el=document.createElement('div'); el.id='ns-ver-notice';
+    el.style.cssText='position:fixed;left:50%;transform:translateX(-50%);bottom:14px;z-index:60;background:#fff8e1;border:1px solid #e6cf8f;color:#5c4a14;border-radius:8px;padding:8px 12px;font:13px/1.4 sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.15);max-width:92vw;display:flex;gap:10px;align-items:center';
+    el.innerHTML='<span>新しい版があります。</span><button type="button" style="border:1px solid #c9a24a;background:#fff;color:#5c4a14;border-radius:6px;padding:4px 10px;cursor:pointer;font:inherit">押して読み直す</button><span class="mut" style="color:#8a6100;font-size:11px">（入力中の内容があれば、先に保存してください）</span>';
+    el.querySelector('button').onclick=()=>{ try{ location.reload(); }catch(e){} };
+    document.body.appendChild(el);
+  }
+}
+async function verCheck_(){
+  try{
+    if(typeof document!=='undefined'&&document.hidden) return;
+    verLastAt_=Date.now();
+    const res=await fetch(new URL('index.html', location.href).href+'?_='+Date.now(), { cache:'no-store' });
+    if(!res||!res.ok) return;
+    const t=await res.text();
+    const m=t.match(/app\.js\?v=(\d+)/); if(!m) return;
+    const latest=+m[1], cur=appVerNum_();
+    if(cur>0&&latest>cur) verNoticeShow_(latest);
+  }catch(e){ /* 失敗しても何もしない(本来の処理に影響させない) */ }
+}
+function verStart_(){
+  const b=verBadgeEnsure_(); if(b) b.textContent=APP_VER_;
+  const tick=()=>{ verTimer_=setTimeout(()=>{ verCheck_(); tick(); }, VER_CHECK_MS_*(0.9+Math.random()*0.2)); };
+  if(verTimer_) clearTimeout(verTimer_);
+  verTimer_=setTimeout(()=>{ verCheck_(); tick(); }, VER_CHECK_MS_*(0.3+Math.random()*0.4));   // 最初の1回もずらす
+  document.addEventListener('visibilitychange',()=>{ if(!document.hidden&&Date.now()-verLastAt_>VER_CHECK_MS_) verCheck_(); });
+}
+if(typeof document!=='undefined'){ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',verStart_); else verStart_(); }
+
 /* ---------------- 認証 ---------------- */
 function demoAccounts(){
   try{
