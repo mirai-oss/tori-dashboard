@@ -5431,10 +5431,78 @@ function adAgg(scopeSet, a, b, excludeSet){
   }
   return { ad, medNet, byStore, byMedia, byStoreMedia, unmatched, ownParent };
 }
-function roasBadge(cost, net){
+// ===== 広告管理の「登録の不足」判定（TK-ad-partial・表示だけ。数字・計算は変えない）=====
+// 2026-09以降、広告管理（ad_costs）の登録が請求書のPL反映に追いついていない月がある。そのまま見ると費用・CPA・ROASが
+// 実際より安く(良く)見えるため、「登録済みの広告費 ÷ PLの広告宣伝費」が線より低い月・店を検出して帯と「参考」を出す。
+// PLに広告宣伝費の行がある月は2026-08以降のみ（それ以前はPL側が別の入れ方で比べられない＝判定しない）。
+const AD_COVER_MIN_=0.8;          // 線。税込・税抜の差(1.10)や一部媒体(JAPAN SELECT等)の抜けを見込み、0.8未満だけを「一部のみ」とする
+const AD_PL_FROM_='2026-08';      // PLの広告宣伝費で比べられる最初の月
+const AD_PL_ITEM_='広告宣伝費';
+function adYm_(t){ const d=new Date(t); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); }
+// 範囲(mS〜mE・日付ms)の月ごとに判定。戻り値 { partial:[{ym,stores,ratio}], wait:[ym], plUnread:bool, flagStores:Set(親店舗名), any:bool }
+function adCoverage_(scopeSet, mS, mE){
+  const out={ partial:[], wait:[], plUnread:false, flagStores:new Set(), any:false };
+  const now=new Date(), curYm=now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0');
+  const prevD=new Date(now.getFullYear(),now.getMonth()-1,1), prevYm=prevD.getFullYear()+'-'+String(prevD.getMonth()+1).padStart(2,'0');
+  const yms=[]; { let d=new Date(mS); d=new Date(d.getFullYear(),d.getMonth(),1); const end=new Date(mE);
+    while(d<=end){ yms.push(d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')); d=new Date(d.getFullYear(),d.getMonth()+1,1); } }
+  const targets=yms.filter(y2=>y2>=AD_PL_FROM_);
+  if(!targets.length) return out;
+  const tset=new Set(targets);
+  const plOk=!!(D.kdPlOk_||(D.pl&&D.pl.length));
+  const rc={};
+  const par=(nm)=>{ if(!nm) return ''; const r=(nm in rc)?rc[nm]:(rc[nm]=resolveStoreEx(nm)); return r&&scopeSet.has(r.parent)?r.parent:null; };
+  const pl={}, ad={};   // 'ym|親店舗' → 金額
+  if(plOk){
+    for(const r of (D.pl||[])){
+      if(r.item!==AD_PL_ITEM_) continue;
+      const ym=adYm_(r.t); if(!tset.has(ym)) continue;
+      const pn=par(r.store); if(!pn) continue;
+      const k=ym+'|'+pn; pl[k]=(pl[k]||0)+r.amount;
+    }
+  }
+  for(const r of (D.ad||[])){
+    const ym=adYm_(r.t); if(!tset.has(ym)) continue;
+    const pn=par(r.store); if(!pn) continue;
+    const k=ym+'|'+pn; ad[k]=(ad[k]||0)+r.cost;
+  }
+  targets.forEach(ym=>{
+    const recent=(ym===curYm||ym===prevYm);
+    if(!plOk){ if(recent){ out.plUnread=true; out.any=true; } return; }
+    let plSum=0, adSum=0, n=0;
+    scopeSet.forEach(pn=>{
+      const pv=pl[ym+'|'+pn]||0, av=ad[ym+'|'+pn]||0;
+      if(pv>0){ plSum+=pv; adSum+=av; if(av/pv<AD_COVER_MIN_){ n++; out.flagStores.add(pn); } }
+    });
+    if(plSum<=0){ if(recent){ out.wait.push(ym); out.any=true; } return; }   // PLに請求がまだ入っていない月＝割合が出せない
+    if(n>0){ out.partial.push({ym,stores:n,ratio:adSum/plSum}); out.any=true; }
+  });
+  return out;
+}
+function adCoverageBandHtml_(cov){
+  if(!cov||!cov.any) return '';
+  const showPl=myTabs().indexOf('pl')>=0;      // PLを見られない人には、PLとの割合・金額は見せない
+  const ml=(ym)=>(+ym.slice(5))+'月';
+  const rows=[];
+  if(cov.partial.length){
+    const ms=cov.partial.map(x=>ml(x.ym)).join('・');
+    rows.push(`<b>${ms}分は、広告費が一部しか登録されていません。</b>費用・件数あたりの費用（CPA）・ROAS・差引利益は実際より良く（安く）出ています。下の数字は<b>参考</b>です。`
+      +(showPl?`<br><span class="mut">（PLの広告宣伝費に対する登録済みの割合: ${cov.partial.map(x=>ml(x.ym)+' 約'+Math.round(x.ratio*100)+'%・該当'+x.stores+'店').join(' ／ ')}）</span>`:''));
+  }
+  if(cov.wait.length){
+    rows.push(`<b>${cov.wait.map(ml).join('・')}分は、まだ登録の途中です。</b>請求書がPLにまだ入っていないため、広告費が足りているか確認できません。この月の費用・CPA・ROASは<b>参考</b>です。`);
+  }
+  if(cov.plUnread){
+    rows.push(`<b>PLを読み込めなかったため、広告費が足りているか確認できません。</b>この画面の費用・CPA・ROASは<b>参考</b>です。`);
+  }
+  return `<div class="note-box" style="border-color:#e6cf8f;background:#fff8e1;color:#5c4a14;margin-bottom:12px" data-ad-cover="1">`
+    +`<b style="color:#8a6100">⚠ 広告費が未登録・一部のみの月があります</b><br>`+rows.join('<br>')+`</div>`;
+}
+function roasBadge(cost, net, ref){
   if(!(cost>0)) return '<span class="badge zero">—</span>';
   if(!(net>0)) return '<span class="badge zero">売上未突合</span>';
   const v=net/cost;
+  if(ref) return `<span class="badge zero" title="広告費が未登録・一部のみの月を含むため参考値です（良し悪しの判定はしません）">${v.toFixed(1)}倍（参考）</span>`;
   const cls=v<1?'ng':(v<3?'mid':'ok');
   return `<span class="badge ${cls}">${v.toFixed(1)}倍</span>`;
 }
@@ -5534,6 +5602,8 @@ function viewAd(){
     ctrlHtml=ymSelect('adMonth', y, m);
   }
   const cur=adAgg(scopeSet,mS,mE), prv=adAgg(scopeSet,pS,pE);
+  const cov=adCoverage_(scopeSet,mS,mE), refAll=cov.any;   // 広告費の登録不足の判定（表示だけ）
+  const refFor=(parentName)=>cov.plUnread||cov.wait.length>0||cov.flagStores.has(parentName);
   const totalSales=stat(scopeSet,mS,mE,null).sales;
   const roas=cur.ad>0?cur.medNet/cur.ad:0;
   const pRoas=prv.ad>0?prv.medNet/prv.ad:0;
@@ -5557,6 +5627,7 @@ function viewAd(){
     :D.adSrc==='sheet'
     ?`<span style="color:#4c7d5c;font-weight:700">● スプレッドシート（管理シート💾広告費DB／DB_広告）の実データを表示中</span>（全${cnt(D.ad.length)}件 ／ データ期間 ${fmtD(a0)}〜${fmtD(a1)} ／ 最終同期 ${esc(S.lastSync||'—')}）`
     :`<span style="color:#a2803f;font-weight:700">⚠ サンプル（架空）データを表示中</span> — 管理シートの「💾広告費DB」に実データが入ると自動で置き換わります`;
+  h+=adCoverageBandHtml_(cov);
   h+=`<div class="panel no-print"><div class="panel-head"><div><h3>この画面の数字の出どころ</h3>
     <div class="sub">${srcLine}</div></div></div>
     <div class="note-box">
@@ -5568,8 +5639,9 @@ function viewAd(){
     </div></div>`;
   // KPIカード
   const kA=mom(cur.ad,prv.ad,true), kN=mom(cur.medNet,prv.medNet,false);
-  const kR=pRoas>0?{t:'前月 '+pRoas.toFixed(1)+'倍',cls:roas>=pRoas?'up':'dn'}:{t:'前月 —',cls:'mut'};
-  const kP={t:'差引利益 '+(profit>=0?'':'▲')+yen(Math.abs(profit)).slice(1)+'円',cls:profit>=0?'up':'dn'};
+  let kR=pRoas>0?{t:'前月 '+pRoas.toFixed(1)+'倍',cls:roas>=pRoas?'up':'dn'}:{t:'前月 —',cls:'mut'};
+  let kP={t:'差引利益 '+(profit>=0?'':'▲')+yen(Math.abs(profit)).slice(1)+'円',cls:profit>=0?'up':'dn'};
+  if(refAll){ kR={t:'参考（広告費が未登録・一部のみ）',cls:'mut'}; kP={t:'参考：差引利益 '+(profit>=0?'':'▲')+yen(Math.abs(profit)).slice(1)+'円',cls:'mut'}; }   // 良し悪しの色・前月比の判定を出さない
   h+=`<div class="kpi-grid">
     <div class="kpi"><div class="lb">広告費（${esc(mLabel)}）</div><div class="vl">${yen(cur.ad)}</div><div class="yy ${kA.cls}">${kA.t}</div></div>
     <div class="kpi"><div class="lb">媒体経由売上</div><div class="vl">${yen(cur.medNet)}</div><div class="yy ${kN.cls}">${kN.t}</div></div>
@@ -5580,7 +5652,7 @@ function viewAd(){
   const parentOf=(nm)=>cur.ownParent[nm]||nm;
   const isChild=(nm)=>cur.ownParent[nm]&&cur.ownParent[nm]!==nm;
   h+=`<div class="panel"><div class="panel-head"><div><h3>${selN?esc(selN)+'の':'店舗別 '}広告費用対効果（${mLabel}）</h3>
-    <div class="sub">ROAS: 3倍以上=良好 ／ 1〜3倍=要改善 ／ 1倍未満=広告費割れ　※同一店舗のサブブランドは親店舗の下に別行で表示</div></div></div>
+    <div class="sub">ROAS: 3倍以上=良好 ／ 1〜3倍=要改善 ／ 1倍未満=広告費割れ　※同一店舗のサブブランドは親店舗の下に別行で表示${refAll?'<br><b style="color:#8a6100">広告費が未登録・一部のみの店・月は「参考」表示です（良し悪しは判定しません）</b>':''}</div></div></div>
   <div class="scroll-x"><table class="tbl"><thead><tr><th>店舗</th><th>広告費</th><th>媒体経由売上</th><th>ROAS</th><th>総売上（当月）</th><th>広告費率</th></tr></thead><tbody>`;
   const expA=[];
   // 親でグループ化 → 親を先頭、その下に子。グループは広告費合計の多い順
@@ -5596,10 +5668,10 @@ function viewAd(){
     const sl=stat(null,mS,mE,nm).sales;
     const rate=sl>0?o.cost/sl*100:0;
     const tag=isChild(nm)?` <span class="mut" style="font-size:11px">（${esc(parentOf(nm))}）</span>`:'';
-    h+=`<tr><td style="${isChild(nm)?'padding-left:22px':''}">${shortStoreTd(nm)}${tag}</td><td>${yen(o.cost)}</td><td>${yen(o.net)}</td><td>${roasBadge(o.cost,o.net)}</td><td>${sl>0?yen(sl):'—'}</td><td class="${rate>10?'warn':''}">${sl>0?rate.toFixed(1)+'%':'—'}</td></tr>`;
+    h+=`<tr><td style="${isChild(nm)?'padding-left:22px':''}">${shortStoreTd(nm)}${tag}</td><td>${yen(o.cost)}</td><td>${yen(o.net)}</td><td>${roasBadge(o.cost,o.net,refFor(parentOf(nm)))}</td><td>${sl>0?yen(sl):'—'}</td><td class="${rate>10&&!refFor(parentOf(nm))?'warn':''}">${sl>0?rate.toFixed(1)+'%'+(refFor(parentOf(nm))?'（参考）':''):'—'}</td></tr>`;
     expA.push([nm+(isChild(nm)?'（'+parentOf(nm)+'）':''),Math.round(o.cost),Math.round(o.net),o.cost>0&&o.net>0?(o.net/o.cost).toFixed(2):'',Math.round(sl),sl>0?rate.toFixed(1)+'%':'']);
   });
-  h+=`<tr class="total"><td>合計</td><td>${yen(cur.ad)}</td><td>${yen(cur.medNet)}</td><td>${roasBadge(cur.ad,cur.medNet)}</td><td>${yen(totalSales)}</td><td>${totalSales>0?adRate.toFixed(1)+'%':'—'}</td></tr></tbody></table></div></div>`;
+  h+=`<tr class="total"><td>合計</td><td>${yen(cur.ad)}</td><td>${yen(cur.medNet)}</td><td>${roasBadge(cur.ad,cur.medNet,refAll)}</td><td>${yen(totalSales)}</td><td>${totalSales>0?adRate.toFixed(1)+'%'+(refAll?'（参考）':''):'—'}</td></tr></tbody></table></div></div>`;
   EXPORT.push({ title:'店舗別広告費用対効果（'+mLabel+'）', headers:['店舗','広告費','媒体経由売上','ROAS','総売上','広告費率'], rows:expA });
   // 店舗名が売上側と一致しなかった広告（＝広告費率・ROASが出せない）を警告（全店表示時のみ）
   const umKeys=selN?[]:Object.keys(cur.unmatched||{});
@@ -5619,12 +5691,12 @@ function viewAd(){
   const medKeys=Object.keys(cur.byMedia);
   if(medKeys.length){
     h+=`<div class="panel"><div class="panel-head"><div><h3>媒体別 広告費用対効果（${mLabel}）</h3>
-      <div class="sub">媒体別売上（DB_媒体別売上）と媒体名で自動突合</div></div></div>
+      <div class="sub">媒体別売上（DB_媒体別売上）と媒体名で自動突合${refAll?'<br><b style="color:#8a6100">広告費が未登録・一部のみの月を含むため、広告費・ROASは参考です</b>':''}</div></div></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th>媒体</th><th>広告費</th><th>構成比</th><th>媒体経由売上</th><th>来店人数</th><th>ROAS</th></tr></thead><tbody>`;
     const expM=[];
     medKeys.sort((a2,b2)=>cur.byMedia[b2].cost-cur.byMedia[a2].cost).forEach(k=>{
       const o=cur.byMedia[k];
-      h+=`<tr><td>${esc(k)}</td><td>${yen(o.cost)}</td><td>${cur.ad>0?(o.cost/cur.ad*100).toFixed(1)+'%':'—'}</td><td>${yen(o.net)}</td><td>${o.guests>0?cnt(o.guests)+'人':'—'}</td><td>${roasBadge(o.cost,o.net)}</td></tr>`;
+      h+=`<tr><td>${esc(k)}</td><td>${yen(o.cost)}</td><td>${cur.ad>0?(o.cost/cur.ad*100).toFixed(1)+'%':'—'}</td><td>${yen(o.net)}</td><td>${o.guests>0?cnt(o.guests)+'人':'—'}</td><td>${roasBadge(o.cost,o.net,refAll)}</td></tr>`;
       expM.push([k,Math.round(o.cost),cur.ad>0?(o.cost/cur.ad*100).toFixed(1)+'%':'',Math.round(o.net),Math.round(o.guests),o.cost>0&&o.net>0?(o.net/o.cost).toFixed(2):'']);
     });
     h+=`</tbody></table></div></div>`;
@@ -5639,7 +5711,7 @@ function viewAd(){
     const mset=new Set(Object.keys(fx.byMedia)); Object.keys(cur.byMedia).forEach(k=>mset.add(k));
     const mks=Array.from(mset).sort((x2,z2)=>((fx.byMedia[z2]||{}).exp||0)-((fx.byMedia[x2]||{}).exp||0)||(((cur.byMedia[z2]||{}).cost||0)-((cur.byMedia[x2]||{}).cost||0)));
     h+=`<div class="panel"><div class="panel-head"><div><h3>ネット予約ベースの費用対効果（${mLabel}${selN?' ／ '+esc(selN):''}）</h3>
-      <div class="sub">成果＝その月の広告へのネット予約。CVR＝予約組数÷アクセス ／ CPA＝広告費÷予約 ／ 予想売上＝ネット予約人数×設定単価 ＋ 電話数×電話CV×平均1組人数×設定単価（⚙単価設定）／ レジ実績は参考値</div></div></div>
+      <div class="sub">成果＝その月の広告へのネット予約。CVR＝予約組数÷アクセス ／ CPA＝広告費÷予約 ／ 予想売上＝ネット予約人数×設定単価 ＋ 電話数×電話CV×平均1組人数×設定単価（⚙単価設定）／ レジ実績は参考値${refAll?'<br><b style="color:#8a6100">広告費が未登録・一部のみの月を含むため、CPA・想定ROASは実際より良く出ています（参考）</b>':''}</div></div></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th>媒体</th><th>広告費</th><th>アクセス</th><th>予約組数</th><th>予約人数</th><th>電話</th><th>CVR</th><th>CPA(組)</th><th>CPA(人)</th><th>予想売上</th><th>想定ROAS</th><th>参考:レジ実績</th></tr></thead><tbody>`;
     const expF=[];
     mks.forEach(k=>{
@@ -5740,10 +5812,11 @@ function viewAd(){
   else if(P==='custom'){ let d=new Date(cS.getFullYear(),cS.getMonth(),1); const end=new Date(cE.getFullYear(),cE.getMonth(),1); while(dayMs(d)<=dayMs(end)){ chartMonths.push(new Date(d)); d=new Date(d.getFullYear(),d.getMonth()+1,1); } }
   else { for(let i=11;i>=0;i--) chartMonths.push(new Date(y,m-i,1)); }
   const chartTitle=P==='year'?('（'+yy+'年'+(selN?'・'+esc(selN):'')+'）'):P==='custom'?('（'+esc(mLabel)+(selN?'・'+esc(selN):'')+'）'):('（直近12ヶ月'+(selN?'・'+esc(selN):'')+'）');
-  const cat=[],adArr=[],netArr=[],roasArr=[];
+  const cat=[],adArr=[],netArr=[],roasArr=[],refArr=[];
   chartMonths.forEach(d=>{
     const a2=dayMs(d), b2=dayMs(new Date(d.getFullYear(),d.getMonth()+1,0));
     const g=adAgg(scopeSet,a2,b2);
+    refArr.push(adCoverage_(scopeSet,a2,b2).any);
     cat.push(String(d.getFullYear()).slice(2)+'/'+(d.getMonth()+1));
     adArr.push(g.ad||null); netArr.push(g.medNet||null); roasArr.push(g.ad>0?g.medNet/g.ad:null);
   });
@@ -5755,7 +5828,7 @@ function viewAd(){
   <div class="scroll-x"><table class="tbl"><thead><tr><th>月</th><th>広告費</th><th>媒体経由売上</th><th>ROAS</th></tr></thead><tbody>`;
   const expT=[];
   cat.forEach((c,i)=>{
-    h+=`<tr><td>${c}</td><td>${adArr[i]!=null?yen(adArr[i]):'—'}</td><td>${netArr[i]!=null?yen(netArr[i]):'—'}</td><td>${roasArr[i]!=null?roasArr[i].toFixed(1)+'倍':'—'}</td></tr>`;
+    h+=`<tr><td>${c}</td><td>${adArr[i]!=null?yen(adArr[i]):'—'}</td><td>${netArr[i]!=null?yen(netArr[i]):'—'}</td><td>${roasArr[i]!=null?roasArr[i].toFixed(1)+'倍'+(refArr[i]?'（参考）':''):'—'}</td></tr>`;
     expT.push([c,adArr[i]!=null?Math.round(adArr[i]):'',netArr[i]!=null?Math.round(netArr[i]):'',roasArr[i]!=null?roasArr[i].toFixed(2):'']);
   });
   h+=`</tbody></table></div></div>`;
@@ -7093,8 +7166,9 @@ function rsvMediaFeeHtml_(activeRows,mS,mE,selN){
     return [media, cnt(o.cnt), cnt(o.ppl), yen(o.sales), est!=null?yen(est):'（未設定）', actual>0?yen(actual):'—'];
   });
   const hasAnyEst=rows.some(r=>r[4]!=='（未設定）');
+  const covF=adCoverage_(new Set(selN?[selN]:scopeStores()),mS,mE);   // 広告費の登録不足（実績が少なく見える月）
   return `<div class="panel"><div class="panel-head"><div><h3>媒体別 集客手数料（推定 vs 実績）</h3>
-    <div class="sub">推定＝⚙媒体・手数料設定の計算式／実績＝💾広告費DB（請求書から自動反映）${hasAnyEst?'':'／まだ手数料設定が登録されていません（「⚙ 媒体・手数料設定」から追加できます）'}</div></div></div>
+    <div class="sub">${covF.any?'<b style="color:#8a6100">⚠ 広告費が未登録・一部のみの月を含むため、「実績広告費」は実際より少なく出ています（参考）</b><br>':''}推定＝⚙媒体・手数料設定の計算式／実績＝💾広告費DB（請求書から自動反映）${hasAnyEst?'':'／まだ手数料設定が登録されていません（「⚙ 媒体・手数料設定」から追加できます）'}</div></div></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th>媒体</th><th>予約件数</th><th>予約人数</th><th>予約売上（推定）</th><th>推定手数料</th><th>実績広告費</th></tr></thead><tbody>
     ${rows.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div></div>`;
