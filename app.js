@@ -1934,11 +1934,12 @@ function gasNoteResult_(actionName, ok){
 }
 function gasCooling_(){ return BOOT_GASLESS_&&Date.now()<gasHealth_.coolUntil; }
 const apiLogBuf_=[];   // ⏱計測用：GAS呼び出しの名前・所要・失敗理由（直近80件）
+const APP_VER_=(()=>{ try{ const sc=[...document.scripts].find(x=>/app\.js/.test(x.src||'')); const m=sc&&String(sc.src).match(/[?&]v=(\d+)/); return m?('v'+m[1]):'v?'; }catch(e){ return 'v?'; } })();   // 公開中の版（記録で古い版の画面を見分ける用）
 function logApiPerf_(actionName, ms, ok, errType){
   try{ apiLogBuf_.push({ a:actionName||'', ms:Math.round(ms), ok:!!ok, e:errType||'', end:nowMs_() }); if(apiLogBuf_.length>80) apiLogBuf_.shift(); gasNoteResult_(actionName, ok); }catch(e){}
   try{
     if(typeof navigator==='undefined'||!navigator.sendBeacon) return;
-    const payload=JSON.stringify({ app:'tori-dashboard', action:actionName||'', ms:Math.round(ms), ok:!!ok, errType:errType||'', t:Date.now() });
+    const payload=JSON.stringify({ app:'tori-dashboard', action:actionName||'', ms:Math.round(ms), ok:!!ok, errType:errType||(ok?APP_VER_:''), t:Date.now() });   // 成功の行は errType に版を入れる（失敗の行は種類のまま・DBの列は増やさない）
     navigator.sendBeacon(PERF_LOG_URL+'?apikey='+PERF_LOG_ANON_KEY, new Blob([payload], { type:'text/plain;charset=utf-8' }));
   }catch(e){ /* 計測の失敗は握りつぶす。本来の処理には一切影響させない */ }
 }
@@ -2346,6 +2347,7 @@ async function fetchHomeApi_(){
       if(!targetModalOpen_()) render();
     }
   }
+  if(authStopped_()){ D.homeErr='ログインの確認が必要です'; return; }
   D.homeLoading=true;
   try{
     const jwt=await portalAccessToken().catch(()=>null);
@@ -2360,7 +2362,9 @@ async function fetchHomeApi_(){
       d=await res.json().catch(()=>null);
     }catch(fe){ errType=(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network'; }
     finally{ if(tm) clearTimeout(tm); }
+    if(res&&res.status===401) onAuth401_();
     if(res && res.ok && d && d.ok){
+      if(D.authLost_) clearAuthStop_();
       D.home=d; D.homeErr=''; D.homeFromCache=false;
       cacheSave_('home_api', d);
       logApiPerf_('keiei-api-home', nowMs_()-t0, true, '');
@@ -2384,6 +2388,7 @@ function storeNameById_(id){
 // 呼び出し側は従来経路（GAS/BQ）の到着を待てば良い（何も壊れない設計）。
 async function fetchDashboardSummaryApi_(kind, ym){
   if(!authed_()||!DASH_SUMMARY_ENABLED_) return null;
+  if(authStopped_()) return null;
   try{
     const jwt=await portalAccessToken().catch(()=>null);
     if(!jwt) return null;
@@ -2392,9 +2397,10 @@ async function fetchDashboardSummaryApi_(kind, ym){
     const t0=nowMs_();
     let res=null,d=null,errType='';
     try{
-      res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
-        body:JSON.stringify({ kind, year_month:ym }), signal:ctl?ctl.signal:undefined });
+      res=await dashSlot_(()=>fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
+        body:JSON.stringify({ kind, year_month:ym }), signal:ctl?ctl.signal:undefined }));
       d=await res.json().catch(()=>null);
+      if(res.status===401) onAuth401_();
     }catch(fe){ errType=(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network'; }
     finally{ if(tm) clearTimeout(tm); }
     if(res&&res.ok&&d&&d.ok){ logApiPerf_('keiei-api-dashboard-summary:'+kind, nowMs_()-t0, true, ''); return d; }
@@ -2653,17 +2659,38 @@ async function freshnessFromSupabase_(){
 // 失敗時は何も変えない（＝従来どおりGAS bqDailyStoreが読まれる）。成功すると D.daily=確定(kd)・gasLoaded_.daily=true で
 // GASの日次読みを省略する。旧経路へは localStorage.kd_full=0 で即戻せる。
 const KD_FULL_ = (()=>{ try{ return localStorage.getItem('kd_full')!=='0'; }catch(e){ return true; } })();
+// dashboard-summary の同時の数を絞る（遅いDBに14本を同時に出さない・TK-193）。待ちは先着順。止まった1本が席を取り続けないよう、1本ごとに120秒で打ち切る。
+const DASH_CONC_=5; let dashActive_=0; const dashWaiters_=[];
+async function dashSlot_(fn){
+  if(dashActive_>=DASH_CONC_) await new Promise(r=>dashWaiters_.push(r));
+  dashActive_++;
+  try{ return await fn(); } finally{ dashActive_--; const n=dashWaiters_.shift(); if(n) n(); }
+}
+// 401（ログイン切れ）を受けたら、5分間は重い読み込みを止め、画面に案内を出す。再ログイン・「↻更新」・次の確認(5分後)で戻る。
+function authStopped_(){ return Date.now()<(D.authStopUntil_||0); }
+function onAuth401_(){ D.authStopUntil_=Date.now()+5*60000; D.authLost_=true; const el=document.querySelector('.sync-info'); if(el) el.innerHTML=connBadge(); }
+function clearAuthStop_(){ D.authStopUntil_=0; D.authLost_=false; }
 async function dashSummaryPaged_(kind, months, extra){
   D.dashEmptyWhy_='';
+  if(authStopped_()){ D.dashEmptyWhy_='http_401'; return null; }   // ログイン切れの間は呼ばない
   const jwt=await portalAccessToken().catch(()=>null); if(!jwt){ D.dashEmptyWhy_='no_jwt'; return null; }
   const rows=[]; let offset=0, guard=0;
   while(guard++<8){
-    const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
-      body:JSON.stringify(Object.assign({ kinds:[kind], limit:5000, offset }, months?{months}:{}, extra||{})) });
-    const d=await res.json().catch(()=>null);
+    const got=await dashSlot_(async()=>{
+      const ctl=(typeof AbortController!=='undefined')?new AbortController():null; const tm=ctl?setTimeout(()=>ctl.abort(),120000):null;
+      try{
+        const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
+          body:JSON.stringify(Object.assign({ kinds:[kind], limit:5000, offset }, months?{months}:{}, extra||{})), signal:ctl?ctl.signal:undefined });
+        return { res, d:await res.json().catch(()=>null) };
+      }catch(fe){ return { res:{ ok:false, status:0 }, d:null }; }
+      finally{ if(tm) clearTimeout(tm); }
+    });
+    const res=got.res, d=got.d;
+    if(res.status===401) onAuth401_();
     if(!res.ok||!d||!d.ok){ D.dashEmptyWhy_=res.status===401?'http_401':res.status===403?'http_403':res.status>=500?'http_5xx':(!res.ok?'http_'+res.status:'not_ok'); return null; }
     const part=(d.results&&d.results[kind])||d;
     rows.push(...(part.rows||[]));
+    if(D.authLost_) clearAuthStop_();   // 通ったので、ログイン切れの印は外す
     if(!part.hasMore) break;
     offset=part.nextOffset!=null?part.nextOffset:rows.length;
   }
@@ -2818,7 +2845,10 @@ async function fetchKdFull_(){
     return true;
   }catch(e){ logApiPerf_('kd_full:daily', nowMs_()-t0, false, 'exception'); return false; }
 }
-async function fetchDataFast(opts){
+// 全データの読み込みが動いている間の印。ログイン直後の最初の読み込みの途中で、タブの切り替え・定期の確認が重ねて全部読み直すのを防ぐ（TK-193）
+let fdfN_=0;
+async function fetchDataFast(opts){ fdfN_++; try{ return await fetchDataFastBody_(opts); } finally{ fdfN_--; } }
+async function fetchDataFastBody_(opts){
   if(!BOOT_GASLESS_) return fetchDataFastLegacy_();
   const gasOnly=!!(opts&&opts.gasOnly);   // F1-a: 二段目（GAS確定後）はSupabase直読み・初回描画をやり直さずGAS側だけ読む
   const myRun=++prefetchRun;
@@ -3089,6 +3119,7 @@ function syncResult_(ok){
 }
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
+  if(fdfN_>0) return;                         // 別の全データ読み込みが動いている間は重ねない（終わったあとの次の確認で足りる）
   if(document.hidden) return;                 // 裏に隠れているタブは重い読み直しをしない（見える状態に戻ったとき、visibilitychange で1回だけ確認する）
   if(Date.now()<syncNextAt_) return;           // 失敗が続いている間は、のばした間隔が来るまで読み直さない
   if(syncBusy_){ syncAgain_=true; return; }
@@ -3346,6 +3377,7 @@ function applyPendingDeepLink_(){
   S.pendingStore=''; S.pendingYm='';
 }
 function afterLogin(){
+  clearAuthStop_(); syncFails_=0; syncNextAt_=0;   // 再ログインしたら、ログイン切れの停止と読み直しの間隔のばしを解く（ページを開き直さなくても戻る）
   clearSampleForRealLogin_();
   const tabs=myTabs();
   S.tab=tabs[0];
@@ -3590,6 +3622,7 @@ function freshnessLine(){
   return `<div class="mut" style="font-size:11px;margin-top:2px">データ同期: ${esc(dt(f.syncedAt))}${f.syncedOk===false?' ⚠️':(f.syncedAt?' ✅':'')}</div>`;
 }
 function refreshNote_(){
+  if(D.authLost_) return ' <span style="color:#b5502f;font-size:11px">ログインの確認が必要です（↻更新を押すか、再ログインしてください）</span>';
   if(D.refreshing_) return ' <span style="color:#a2803f;font-size:11px">更新中…</span>';
   if(D.refreshFailAt_){ const d=new Date(D.lastOkAt_||D.refreshFailAt_); const hm=String(d.getHours())+'時'+String(d.getMinutes()).padStart(2,'0')+'分'; return ` <span style="color:#b5502f;font-size:11px">更新できませんでした（${hm}の数字を表示中）</span>`; }
   return '';
@@ -12529,7 +12562,7 @@ window.App = {
       fetchEventsDb_(true);
     }catch(e){ toast('通信エラー: '+e.message); }
   },
-  refresh(){ if(S.auth&&(S.auth.token||S.auth.provisional)){ fetchDataFast({ force:true }).then(()=>syncResult_(refreshAllOk_()),()=>syncResult_(false)); toast('最新データを取得中…'); } else { loadSampleData(); render(); toast('サンプルデータを再読込しました（API未接続）'); } },
+  refresh(){ if(S.auth&&(S.auth.token||S.auth.provisional)){ clearAuthStop_(); fetchDataFast({ force:true }).then(()=>syncResult_(refreshAllOk_()),()=>syncResult_(false)); toast('最新データを取得中…'); } else { loadSampleData(); render(); toast('サンプルデータを再読込しました（API未接続）'); } },
   csv: downloadCsv,
   pdf: downloadPdf,
   openConnect(){ if(S.auth && S.auth.account.role!=='社長'){ toast('接続設定は社長のみ変更できます'); return; } S.modal='connect'; render(); },

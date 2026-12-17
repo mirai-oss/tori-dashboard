@@ -12,7 +12,7 @@ async function sim({ src, minutes, healthy = () => false, visibleOf = () => true
   const virt = { setTimeout: (f, ms) => { const h = { id: ++tid, t: now + (ms || 0), f }; timers.push(h); timers.sort((a, b) => a.t - b.t || a.id - b.id); return h; }, clearTimeout: (h) => { const i = timers.indexOf(h); if (i >= 0) timers.splice(i, 1); }, setInterval: (f, ms) => { const h = { id: ++tid, t: now + ms, f, every: ms }; timers.push(h); timers.sort((a, b) => a.t - b.t || a.id - b.id); return h; } };
   virt.clearInterval = virt.clearTimeout;
   const sleep = (ms) => new Promise((r) => virt.setTimeout(r, ms));
-  const ctx = { S: { auth: { token: 't' }, dataVersion: 'v1', modal: null }, D: { refreshing_: false }, LS: { poll: 'p' }, localStorage: { getItem: () => null }, pollTimer: null,
+  const ctx = { fdfN_: 0, S: { auth: { token: 't' }, dataVersion: 'v1', modal: null }, D: { refreshing_: false }, LS: { poll: 'p' }, localStorage: { getItem: () => null }, pollTimer: null,
     document: { get hidden() { return !visibleOf(now); }, querySelector: () => null }, connBadge: () => '', fetchReqPending_() {}, gasCooling_: () => false, BOOT_GASLESS_: true, fetchCtPendingCount_() {},
     gasRun_: (f) => f(), fetchVersion: async () => { calls.version++; await sleep(800); return 'v2'; }, touchSyncBadge() {},
     fetchHomeApi_: async () => { calls.home++; await sleep(healthy(now) ? 500 : 15000); ctx.D.homeErr = healthy(now) ? '' : 'timeout'; },
