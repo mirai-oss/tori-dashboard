@@ -13,7 +13,7 @@ let ok = 0, ng = 0; const eq = (a, b, n) => { if (JSON.stringify(a) === JSON.str
 eq(/setRefreshing_\(true\);[\s\S]*fetchDataFast\(\{ refresh:true \}\)[\s\S]*finishRefresh_\(\)/.test(bodySrc), true, '本体は 更新中→fetchDataFast(refresh)→finishRefresh_ の順');
 const mk = (impl) => {
   const timers = [];
-  const ctx = { fdfN_: 0, S: { auth: { token: 't' }, dataVersion: 'v' }, document: { querySelector: () => null }, prefetchRun: 0,
+  const ctx = { fdfBusy_: () => false, S: { auth: { token: 't' }, dataVersion: 'v' }, document: { querySelector: () => null }, prefetchRun: 0,
     localStorage: Object.defineProperty({ toriCache_home_api: '{}', other: '1' }, 'removeItem', { value(k) { delete this[k]; } }),
     impl, calls: 0, connBadge: () => '', setTimeout: (f, ms) => { const h = { f, ms }; timers.push(h); return h; }, timers, now: Date.now() };
   const f = new Function('ctx', `with(ctx){ ${dinit}; ${block}; ${helpers}; ${refreshNote}; ${clr}; ctx.D = D_INIT_(); D = ctx.D;

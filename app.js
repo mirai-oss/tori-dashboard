@@ -2352,16 +2352,20 @@ async function fetchHomeApi_(){
   try{
     const jwt=await portalAccessToken().catch(()=>null);
     if(!jwt){ D.homeLoading=false; return; }   // 統合アカウント未連携。従来経路のみで表示させる
-    const ctl=(typeof AbortController!=='undefined')?new AbortController():null;
-    const tm=ctl?setTimeout(()=>ctl.abort(),15000):null;   // 集計済みテーブル読みのみなので15秒で十分な想定
     const t0=nowMs_();
-    let res=null,d=null,errType='';
-    try{
-      res=await fetch(HOME_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
-        body:JSON.stringify({}), signal:ctl?ctl.signal:undefined });
-      d=await res.json().catch(()=>null);
-    }catch(fe){ errType=(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network'; }
-    finally{ if(tm) clearTimeout(tm); }
+    const tryHome=async(tok)=>{   // 15秒で打ち切り。401は1回だけトークンを取り直して試す（DBが遅いときの一時的な確認失敗でログイン切れにしない）
+      const ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+      const tm=ctl?setTimeout(()=>ctl.abort(),15000):null;   // 集計済みテーブル読みのみなので15秒で十分な想定
+      try{
+        const r=await fetch(HOME_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+tok },
+          body:JSON.stringify({}), signal:ctl?ctl.signal:undefined });
+        return { res:r, d:await r.json().catch(()=>null), errType:'' };
+      }catch(fe){ return { res:null, d:null, errType:(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network' }; }
+      finally{ if(tm) clearTimeout(tm); }
+    };
+    let got=await tryHome(jwt);
+    if(got.res&&got.res.status===401){ const j2=await portalAccessToken().catch(()=>null); if(j2) got=await tryHome(j2); }
+    let res=got.res, d=got.d, errType=got.errType;
     if(res&&res.status===401) onAuth401_();
     if(res && res.ok && d && d.ok){
       if(D.authLost_) clearAuthStop_();
@@ -2392,19 +2396,11 @@ async function fetchDashboardSummaryApi_(kind, ym){
   try{
     const jwt=await portalAccessToken().catch(()=>null);
     if(!jwt) return null;
-    const ctl=(typeof AbortController!=='undefined')?new AbortController():null;
-    const tm=ctl?setTimeout(()=>ctl.abort(),15000):null;
-    const t0=nowMs_();
-    let res=null,d=null,errType='';
-    try{
-      res=await dashSlot_(()=>fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
-        body:JSON.stringify({ kind, year_month:ym }), signal:ctl?ctl.signal:undefined }));
-      d=await res.json().catch(()=>null);
-      if(res.status===401) onAuth401_();
-    }catch(fe){ errType=(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network'; }
-    finally{ if(tm) clearTimeout(tm); }
-    if(res&&res.ok&&d&&d.ok){ logApiPerf_('keiei-api-dashboard-summary:'+kind, nowMs_()-t0, true, ''); return d; }
-    logApiPerf_('keiei-api-dashboard-summary:'+kind, nowMs_()-t0, false, errType||(d&&d.error?'api_error':'http_'+(res&&res.status)));
+    const got=await dashCall_(()=>({ kind, year_month:ym }), jwt, 15000);   // 15秒は席を取ってから数える
+    if(got.skipped) return null;
+    const res=got.res, d=got.d, errType=got.errType, tms=got.ms;
+    if(res&&res.ok&&d&&d.ok){ logApiPerf_('keiei-api-dashboard-summary:'+kind, tms, true, ''); return d; }
+    logApiPerf_('keiei-api-dashboard-summary:'+kind, tms, false, errType||(d&&d.error?'api_error':'http_'+(res&&res.status)));
     return null;
   }catch(e){ return null; }
 }
@@ -2662,9 +2658,28 @@ const KD_FULL_ = (()=>{ try{ return localStorage.getItem('kd_full')!=='0'; }catc
 // dashboard-summary の同時の数を絞る（遅いDBに14本を同時に出さない・TK-193）。待ちは先着順。止まった1本が席を取り続けないよう、1本ごとに120秒で打ち切る。
 const DASH_CONC_=5; let dashActive_=0; const dashWaiters_=[];
 async function dashSlot_(fn){
-  if(dashActive_>=DASH_CONC_) await new Promise(r=>dashWaiters_.push(r));
-  dashActive_++;
-  try{ return await fn(); } finally{ dashActive_--; const n=dashWaiters_.shift(); if(n) n(); }
+  if(dashActive_>=DASH_CONC_) await new Promise(r=>dashWaiters_.push(r));   // 席は空いた瞬間に待っている本へ直接渡される（数は増えない）
+  else dashActive_++;
+  try{ return await fn(); } finally{ const n=dashWaiters_.shift(); if(n) n(); else dashActive_--; }
+}
+// 席を取ってから時計を始める(待ち時間で打ち切りにしない)。席を取った後にもう一度ログイン切れを確認し、401は1回だけトークンを取り直して試す。
+// 戻り値 { res, d, ms(席待ちを除く所要), errType, skipped }
+async function dashCall_(makeBody, jwt0, timeoutMs){
+  return dashSlot_(async()=>{
+    if(authStopped_()) return { res:{ ok:false, status:401 }, d:null, ms:0, errType:'', skipped:true };
+    let jwt=jwt0, retried=false;
+    for(;;){
+      const ctl=(typeof AbortController!=='undefined')?new AbortController():null; const tm=ctl?setTimeout(()=>ctl.abort(),timeoutMs):null; const t0=nowMs_();
+      try{
+        const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt }, body:JSON.stringify(makeBody()), signal:ctl?ctl.signal:undefined });
+        const d=await res.json().catch(()=>null);
+        if(res.status===401&&!retried){ retried=true; const j2=await portalAccessToken().catch(()=>null); if(j2){ jwt=j2; continue; } }   // 一時的な確認失敗かもしれないので、1回だけ取り直してやり直す
+        if(res.status===401) onAuth401_();
+        return { res, d, ms:nowMs_()-t0, errType:'' };
+      }catch(fe){ return { res:{ ok:false, status:0 }, d:null, ms:nowMs_()-t0, errType:(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network' }; }
+      finally{ if(tm) clearTimeout(tm); }
+    }
+  });
 }
 // 401（ログイン切れ）を受けたら、5分間は重い読み込みを止め、画面に案内を出す。再ログイン・「↻更新」・次の確認(5分後)で戻る。
 function authStopped_(){ return Date.now()<(D.authStopUntil_||0); }
@@ -2676,17 +2691,9 @@ async function dashSummaryPaged_(kind, months, extra){
   const jwt=await portalAccessToken().catch(()=>null); if(!jwt){ D.dashEmptyWhy_='no_jwt'; return null; }
   const rows=[]; let offset=0, guard=0;
   while(guard++<8){
-    const got=await dashSlot_(async()=>{
-      const ctl=(typeof AbortController!=='undefined')?new AbortController():null; const tm=ctl?setTimeout(()=>ctl.abort(),120000):null;
-      try{
-        const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt },
-          body:JSON.stringify(Object.assign({ kinds:[kind], limit:5000, offset }, months?{months}:{}, extra||{})), signal:ctl?ctl.signal:undefined });
-        return { res, d:await res.json().catch(()=>null) };
-      }catch(fe){ return { res:{ ok:false, status:0 }, d:null }; }
-      finally{ if(tm) clearTimeout(tm); }
-    });
+    const got=await dashCall_(()=>Object.assign({ kinds:[kind], limit:5000, offset }, months?{months}:{}, extra||{}), jwt, 120000);
+    if(got.skipped){ D.dashEmptyWhy_='http_401'; return null; }
     const res=got.res, d=got.d;
-    if(res.status===401) onAuth401_();
     if(!res.ok||!d||!d.ok){ D.dashEmptyWhy_=res.status===401?'http_401':res.status===403?'http_403':res.status>=500?'http_5xx':(!res.ok?'http_'+res.status:'not_ok'); return null; }
     const part=(d.results&&d.results[kind])||d;
     rows.push(...(part.rows||[]));
@@ -2846,8 +2853,10 @@ async function fetchKdFull_(){
   }catch(e){ logApiPerf_('kd_full:daily', nowMs_()-t0, false, 'exception'); return false; }
 }
 // 全データの読み込みが動いている間の印。ログイン直後の最初の読み込みの途中で、タブの切り替え・定期の確認が重ねて全部読み直すのを防ぐ（TK-193）
-let fdfN_=0;
-async function fetchDataFast(opts){ fdfN_++; try{ return await fetchDataFastBody_(opts); } finally{ fdfN_--; } }
+const fdfRuns_=new Set(); const FDF_STALE_MS_=300000;
+async function fetchDataFast(opts){ const run={ t:Date.now() }; fdfRuns_.add(run); try{ return await fetchDataFastBody_(opts); } finally{ fdfRuns_.delete(run); } }
+// 全データ読み込みが動いているか。5分を過ぎても終わらない読み込み(止まった通信)は無視する＝定期の確認が永久に止まらない
+function fdfBusy_(){ const now=Date.now(); for(const r of fdfRuns_){ if(now-r.t<FDF_STALE_MS_) return true; } return false; }
 async function fetchDataFastBody_(opts){
   if(!BOOT_GASLESS_) return fetchDataFastLegacy_();
   const gasOnly=!!(opts&&opts.gasOnly);   // F1-a: 二段目（GAS確定後）はSupabase直読み・初回描画をやり直さずGAS側だけ読む
@@ -3119,7 +3128,7 @@ function syncResult_(ok){
 }
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
-  if(fdfN_>0) return;                         // 別の全データ読み込みが動いている間は重ねない（終わったあとの次の確認で足りる）
+  if(fdfBusy_()) return;                      // 別の全データ読み込みが動いている間は重ねない（終わったあとの次の確認で足りる）
   if(document.hidden) return;                 // 裏に隠れているタブは重い読み直しをしない（見える状態に戻ったとき、visibilitychange で1回だけ確認する）
   if(Date.now()<syncNextAt_) return;           // 失敗が続いている間は、のばした間隔が来るまで読み直さない
   if(syncBusy_){ syncAgain_=true; return; }
