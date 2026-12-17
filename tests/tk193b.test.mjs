@@ -58,4 +58,51 @@ eq(/errType:errType\|\|\(ok\?APP_VER_:''\)/.test(src), true, '成功の記録に
 // ⑪(指摘⑤) 席は待っている本に直接渡されるので、どんな順でも同時は5本を超えない
 { const c = mk(async () => { await sleep(1 + Math.floor(Math.random() * 15)); return okRes([1], 'z'); });
   await Promise.all(Array.from({ length: 80 }, (_, i) => c.dashSummaryPaged_('z', 0))); eq(c.st.maxActive <= 5, true, '80本を投げても同時は5本以内(席の受け渡し)'); }
+
+// ⑫(司令塔の追加) portalAccessToken: 期限を手元で見る・取り直しは1本・消すのは無効がはっきりしたときだけ
+{
+  const pcode = cut('function jwtExpMs_', 'async function trySilentPortalLogin');
+  const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const jwt = (expMs) => 'h.' + b64({ exp: Math.floor(expMs / 1000) }) + '.s';
+  const mkp = (stored, fetchImpl) => {
+    const ls = { v: stored ? JSON.stringify(stored) : null, removed: 0 };
+    const st = { fetches: 0, urls: [] };
+    const ctx = { PORTAL_LS_KEY: 'k', SSO_SUPA_URL: 'u', SSO_SUPA_KEY: 'a', atob: (x) => Buffer.from(x, 'base64').toString('binary'), Date,
+      portalSession: () => (ls.v ? JSON.parse(ls.v) : null),
+      localStorage: { setItem: (k, v) => { ls.v = v; }, removeItem: () => { ls.v = null; ls.removed++; } },
+      fetch: async (u, o) => { st.fetches++; st.urls.push(u); return fetchImpl(u, o, st); } };
+    const api = new Function('ctx', `with(ctx){ ${pcode}; return { portalAccessToken }; }`)(ctx);
+    return { api, ls, st };
+  };
+  const R = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  const hour = 3600000;
+  // (a) 余裕があれば通信ゼロ（14本呼んでも0回）
+  { const t = jwt(Date.now() + hour); const { api, st } = mkp({ at: t, rt: 'r' }, () => R(200, {}));
+    const rs = await Promise.all(Array.from({ length: 14 }, () => api.portalAccessToken()));
+    eq([rs.every((x) => x === t), st.fetches], [true, 0], '期限に余裕があれば確認の通信は0回(14本でも)'); }
+  // (b) 期限切れ間近→14本同時でも取り直しは1本
+  { const old = jwt(Date.now() + 30000), fresh = jwt(Date.now() + hour);
+    const { api, st } = mkp({ at: old, rt: 'r' }, async () => { await sleep(30); return R(200, { access_token: fresh, refresh_token: 'r2', user: { id: 'u' } }); });
+    const rs = await Promise.all(Array.from({ length: 14 }, () => api.portalAccessToken()));
+    eq([rs.every((x) => x === fresh), st.fetches], [true, 1], '14本同時でも取り直しは1本・全員が同じ新しいトークン'); }
+  // (c-1) 500番台・429・通信切れでは消さない
+  for (const [name, impl] of [['500', () => R(500, {})], ['503', () => R(503, {})], ['429', () => R(429, {})], ['通信切れ', () => { throw new Error('net'); }]]) {
+    const old = jwt(Date.now() + 30000); const { api, ls } = mkp({ at: old, rt: 'r' }, impl);
+    const r = await api.portalAccessToken(); eq([ls.removed, r], [0, old], `${name}ではログイン情報を消さない(期限内の今のトークンで続ける)`); }
+  // (c-2) 期限が過ぎていて取り直せない: 消さずにnull
+  { const dead = jwt(Date.now() - 1000); const { api, ls } = mkp({ at: dead, rt: 'r' }, () => R(500, {})); const r = await api.portalAccessToken(); eq([ls.removed, r], [0, null], '期限切れ+500でも消さない(nullを返すだけ)'); }
+  // (c-3) invalid_grant / refresh_token_not_found(400/401)では消す
+  for (const [st, body] of [[400, { error: 'invalid_grant', error_description: 'Invalid Refresh Token: Already Used' }], [400, { code: 400, error_code: 'refresh_token_not_found', msg: 'x' }], [401, { error: 'invalid_grant' }]]) {
+    const { api, ls } = mkp({ at: jwt(Date.now() + 30000), rt: 'r' }, () => R(st, body)); const r = await api.portalAccessToken(); eq([ls.removed, r], [1, null], `${st} ${body.error || body.error_code} では消す`); }
+  // 400でも理由が無効でなければ消さない
+  { const { api, ls } = mkp({ at: jwt(Date.now() + 30000), rt: 'r' }, () => R(400, { error: 'bad_request', msg: 'malformed' })); await api.portalAccessToken(); eq(ls.removed, 0, '400でも無効と分からない理由なら消さない'); }
+  // (d) 失敗したが、ほかのタブが先に新しい鍵を保存していたらそれを使う(消さない)
+  { const oldT = jwt(Date.now() + 30000), otherT = jwt(Date.now() + hour);
+    const { api, ls } = mkp({ at: oldT, rt: 'r1' }, async () => { ls.v = JSON.stringify({ at: otherT, rt: 'r2' }); return R(400, { error: 'invalid_grant' }); });
+    const r = await api.portalAccessToken(); eq([r, ls.removed], [otherT, 0], '別のタブが先に更新済みなら、それを使い消さない'); }
+  // force: 失敗したのと違うトークンが保存済みなら通信せずそれを使う／同じなら取り直す
+  { const oldT = jwt(Date.now() + hour), newT = jwt(Date.now() + 2 * hour);
+    const a = mkp({ at: newT, rt: 'r' }, () => R(200, {})); const r1 = await a.api.portalAccessToken(true, oldT); eq([r1, a.st.fetches], [newT, 0], 'force: 別のタブが更新済みなら通信せずそれを使う');
+    const fresh = jwt(Date.now() + 3 * hour); const b = mkp({ at: oldT, rt: 'r' }, () => R(200, { access_token: fresh, refresh_token: 'r3' })); const r2 = await b.api.portalAccessToken(true, oldT); eq([r2, b.st.fetches, b.st.urls[0].includes('refresh_token')], [fresh, 1, true], 'force: 同じトークンなら(期限に余裕があっても)強制で取り直す・/auth/v1/user には行かない'); }
+}
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

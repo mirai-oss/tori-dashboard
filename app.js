@@ -2364,7 +2364,7 @@ async function fetchHomeApi_(){
       finally{ if(tm) clearTimeout(tm); }
     };
     let got=await tryHome(jwt);
-    if(got.res&&got.res.status===401){ const j2=await portalAccessToken().catch(()=>null); if(j2) got=await tryHome(j2); }
+    if(got.res&&got.res.status===401){ const j2=await portalAccessToken(true, jwt).catch(()=>null); if(j2) got=await tryHome(j2); }
     let res=got.res, d=got.d, errType=got.errType;
     if(res&&res.status===401) onAuth401_();
     if(res && res.ok && d && d.ok){
@@ -2673,7 +2673,7 @@ async function dashCall_(makeBody, jwt0, timeoutMs){
       try{
         const res=await fetch(DASH_SUMMARY_API_URL,{ method:'POST', headers:{ 'Content-Type':'application/json', apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt }, body:JSON.stringify(makeBody()), signal:ctl?ctl.signal:undefined });
         const d=await res.json().catch(()=>null);
-        if(res.status===401&&!retried){ retried=true; const j2=await portalAccessToken().catch(()=>null); if(j2){ jwt=j2; continue; } }   // 一時的な確認失敗かもしれないので、1回だけ取り直してやり直す
+        if(res.status===401&&!retried){ retried=true; const j2=await portalAccessToken(true, jwt).catch(()=>null); if(j2){ jwt=j2; continue; } }   // 一時的な確認失敗かもしれないので、1回だけ強制で取り直してやり直す
         if(res.status===401) onAuth401_();
         return { res, d, ms:nowMs_()-t0, errType:'' };
       }catch(fe){ return { res:{ ok:false, status:0 }, d:null, ms:nowMs_()-t0, errType:(fe&&(fe.name==='AbortError'||fe.code===20))?'timeout':'network' }; }
@@ -3297,29 +3297,55 @@ const PORTAL_LS_KEY='nsportal_session_v1';
 function portalSession(){
   try{ const raw=localStorage.getItem(PORTAL_LS_KEY); return raw?JSON.parse(raw):null; }catch(e){ return null; }
 }
-async function portalAccessToken(){
+// ポータルのログイン(JWT)を取り出す（TK-193で作り直し）。
+// (a) 期限(exp)を手元で見て、2分以上の余裕があれば /auth/v1/user へ確認に行かずそのまま使う（14本読んでも確認は0回）。401が返ったときだけ force で取り直す。
+// (b) 取り直しは同時に1本だけ（ほかの呼び出しはその結果を待つ）。
+// (c) ログイン情報を消すのは、鍵が無効とはっきり分かる返事（400/401 で invalid_grant・refresh_token_not_found・already used 等）のときだけ。429・500番台・通信切れでは消さない（DBが遅いだけでポータルまで一斉ログアウトにしない）。
+// (d) ほかのタブが先に新しい鍵を保存していたら、それを使う。
+// ※データを渡すかどうかは、画面側のトークンでなくサーバー(Edge)が毎回 users.is_active・役職・担当店で決めている（keiei-api-home / dashboard-summary の resolveScope）。権限を外した人は期限まで画面側で通っても、データは返らない。
+function jwtExpMs_(t){
+  try{ const p=JSON.parse(atob(String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))); return p&&p.exp?Number(p.exp)*1000:0; }catch(e){ return 0; }
+}
+let portalRefreshP_=null;
+async function portalAccessToken(force, failedTok){
   const s=portalSession();
   if(!s||!s.at) return null;
-  // 期限切れならリフレッシュトークンで更新（ポータル側の保存も更新しておく）
-  const chk=await fetch(SSO_SUPA_URL+'/auth/v1/user',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+s.at } }).catch(()=>null);
-  if(chk&&chk.ok) return s.at;
-  if(!s.rt) return null;
-  const r=await fetch(SSO_SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{
-    method:'POST', headers:{ apikey:SSO_SUPA_KEY, 'Content-Type':'application/json' },
-    body:JSON.stringify({ refresh_token:s.rt })
-  }).catch(()=>null);
-  if(!r||!r.ok){
-    // リフレッシュトークン自体が失効/使用済み（400等）の場合、消さずに残すと次回以降も毎回
-    // このAPIを叩いて同じ失敗を繰り返す（コンソールに毎回400エラーが出る・無駄な通信）。
-    // 消しておけば次回からportalSession()が即nullを返すようになり、GAS経路への切替も速くなる
-    // （2026-09-02・ユーザー報告「速くなってない」の調査で発見）。
-    if(r) try{ localStorage.removeItem(PORTAL_LS_KEY); }catch(e){}
-    return null;
+  const exp=jwtExpMs_(s.at);
+  // (d) force のとき、失敗したのと違うトークンが保存されていれば（ほかのタブが更新済み）それを使う
+  if(force&&failedTok&&s.at!==failedTok&&(!exp||exp-Date.now()>30000)) return s.at;
+  if(!force&&exp&&exp-Date.now()>120000) return s.at;   // (a) 余裕があればそのまま
+  if(portalRefreshP_) return portalRefreshP_;           // (b) 取り直し中なら結果を待つ
+  portalRefreshP_=portalRefresh_(s, exp).finally(()=>{ portalRefreshP_=null; });
+  return portalRefreshP_;
+}
+async function portalRefresh_(s, exp){
+  const stillOk=()=>exp&&exp-Date.now()>5000;   // 取り直せなくても、まだ期限内なら今のトークンで続ける
+  if(!s.rt) return stillOk()?s.at:null;
+  let r=null;
+  try{
+    r=await fetch(SSO_SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{
+      method:'POST', headers:{ apikey:SSO_SUPA_KEY, 'Content-Type':'application/json' },
+      body:JSON.stringify({ refresh_token:s.rt })
+    });
+  }catch(e){ return stillOk()?s.at:null; }   // 通信切れ: 消さない
+  if(r&&r.ok){
+    const j=await r.json().catch(()=>null);
+    if(!j||!j.access_token) return stillOk()?s.at:null;
+    try{ localStorage.setItem(PORTAL_LS_KEY, JSON.stringify({ at:j.access_token, rt:j.refresh_token, uid:j.user&&j.user.id })); }catch(e){}
+    return j.access_token;
   }
-  const j=await r.json().catch(()=>null);
-  if(!j||!j.access_token) return null;
-  try{ localStorage.setItem(PORTAL_LS_KEY, JSON.stringify({ at:j.access_token, rt:j.refresh_token, uid:j.user&&j.user.id })); }catch(e){}
-  return j.access_token;
+  // 失敗: 鍵が無効とはっきり分かるときだけ消す（429・500番台・その他は消さない）
+  const st=r?r.status:0;
+  if(st===400||st===401){
+    const body=await r.json().catch(()=>null);
+    const txt=String((body&&(body.error_code||body.error||body.code||''))+' '+(body&&(body.msg||body.message||body.error_description)||'')).toLowerCase();
+    const invalid=/invalid_grant|refresh_token_not_found|refresh_token_already_used|invalid refresh token|already used|not found/.test(txt);
+    // (d) 消す前に、ほかのタブが新しい鍵を保存していないか見る
+    const cur=portalSession();
+    if(cur&&cur.rt&&cur.rt!==s.rt) return cur.at||null;
+    if(invalid){ try{ localStorage.removeItem(PORTAL_LS_KEY); }catch(e){} return null; }
+  }
+  return stillOk()?s.at:null;
 }
 async function trySilentPortalLogin(){
   try{
