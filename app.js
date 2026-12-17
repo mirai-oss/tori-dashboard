@@ -3566,8 +3566,9 @@ function refreshNote_(){
   if(D.refreshFailAt_){ const d=new Date(D.lastOkAt_||D.refreshFailAt_); const hm=String(d.getHours())+'時'+String(d.getMinutes()).padStart(2,'0')+'分'; return ` <span style="color:#b5502f;font-size:11px">更新できませんでした（${hm}の数字を表示中）</span>`; }
   return '';
 }
-function connBadge(){
-  if(S.connState==='live') return refreshNote_()+ `<span class="st-live">● データ連携中</span>（自動更新）<br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
+function connBadge(){ return connBadgeBase_()+refreshNote_(); }   // 状態にかかわらず「更新中」「更新できませんでした」を出す
+function connBadgeBase_(){
+  if(S.connState==='live') return  `<span class="st-live">● データ連携中</span>（自動更新）<br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
   if(S.connState==='livewarn') return `<span style="color:#b5502f">● 連携中（データ未取込）</span><br>最終同期 ${esc(S.lastSync)}`+freshnessLine();
   if(S.connState==='connecting'&&D.dailyProvisional) return `<span style="color:#a2803f">● 集計済みデータで表示中</span>（詳細を更新しています）`;
   if(S.connState==='connecting'){

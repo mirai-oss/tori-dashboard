@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><title>TK-192 試験ページ（直す前 main と 直した後を同じ条件で動かす）</title>
+<style>body{font:13px system-ui;margin:16px}table{border-collapse:collapse;margin:8px 0}td,th{border:1px solid #ccc;padding:4px 8px;text-align:right}th{background:#f3f3f3}td:first-child,th:first-child{text-align:left}.ng{background:#fbe3e0}.ok{background:#e6f4e6}iframe{width:900px;height:500px;border:1px solid #999}</style>
+<h2>TK-192 試験ページ</h2>
+<p>使い方: ①<code>node tests/harness/build.mjs</code> ②<code>python3 -m http.server 8765</code>（tori-dashboard の直下で）③ブラウザで <code>http://127.0.0.1:8765/tests/harness/run.html</code> を開き「実行」。本番へは通信しません（通信は全部 stub.js が受け、作り物の数字だけを返す）。</p>
+<button id="go">実行</button> <span id="st"></span>
+<div id="out"></div><h3>通信の一覧（本番への実通信 0 を確認）</h3><pre id="net"></pre><div id="frame"></div>
+<script>
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const url=(app,extra)=>`out/h.html?app=${app}${extra||''}`;
+async function open_(app,extra){
+  const f=document.createElement('iframe'); f.src=url(app,extra); document.getElementById('frame').innerHTML=''; document.getElementById('frame').append(f);
+  await new Promise(r=>f.onload=r); const w=f.contentWindow;
+  for(let i=0;i<200;i++){ await sleep(100); try{ if(w.__D&&w.__D.kdFullOk_&&w.__D.media.length>0&&w.__D.home&&!w.__D.refreshing_) break; }catch(e){} }
+  await idle(w,1500); return w;
+}
+async function idle(w,ms){ let last=w.__net.length, since=Date.now(); while(Date.now()-since<ms){ await sleep(100); if(w.__net.length!==last){ last=w.__net.length; since=Date.now(); } } }
+function instrument(w){
+  const m={ renders:0, emptyMs:0, loadingMs:0, t0:performance.now() };
+  const orig=w.render; w.render=function(){ m.renders++; return orig.apply(this,arguments); };
+  let prev=performance.now();
+  m.timer=setInterval(()=>{ const now=performance.now(), dt=now-prev; prev=now; try{ const D=w.__D; if(D.media.length===0||D.daily.length===0||!D.home) m.emptyMs+=dt; if((w.document.body.innerText||'').indexOf('読み込み中')>=0) m.loadingMs+=dt; }catch(e){} },20);
+  m.net0=w.__net.length; return m;
+}
+function done(w,m){ window.__allnet=(window.__allnet||[]).concat(w.__net); clearInterval(m.timer); const n=w.__net.slice(m.net0); const c=k=>n.filter(x=>x.kind.indexOf(k)===0).length; return { renders:m.renders, emptyMs:Math.round(m.emptyMs), loadingMs:Math.round(m.loadingMs), reloads:c('home'), gasData:c('gas:data'), dash:c('dash:'), blocked:n.filter(x=>x.blocked).length }; }
+function totals(w){ const D=w.__D; const keys=new Set(), dup=[]; let ms=0; D.media.forEach(r=>{ const k=[r.store,r.t||r.date||r.d,r.media||r.name||r.mediaName||'',r.sales,r.guests].join('|'); ms+=Number(r.sales||r.net||0); keys.add(k); }); let ds=0; D.daily.forEach(r=>{ ds+=Number(r.sales||0); }); return { mediaRows:D.media.length, mediaSum:Math.round(ms), dailyRows:D.daily.length, dailySum:Math.round(ds), dep:D.deposit.length }; }
+async function scn(app,name){
+  localStorage.removeItem('toriCache_home_api');
+  if(name==='cache_other_user'){ // 別の利用者: 利用者Aで開いて控えを作る→同じブラウザで利用者Bが開く（Bの返事は遅い）。直後にAの数字(店3つ)が見えないこと
+    await open_(app,'&user=A'); const f=document.createElement('iframe'); f.src=url(app,'&user=B&lathome=5000'); document.getElementById('frame').innerHTML=''; document.getElementById('frame').append(f); await new Promise(r=>f.onload=r); await sleep(1500); const w=f.contentWindow; const n=(w.__D&&w.__D.home&&w.__D.home.stores||[]).length; return { note:'Bが開いて1.5秒後に見える店数(Bは1店)', value:n, bad:n>1 }; }
+  const w=await open_(app,name==='totals_fresh'?'&rev=2':''); const sc=w.__scn;
+  if(name==='totals_fresh') return { totals:totals(w) };
+  if(name!=='totals_fresh'){ try{ w.__D.gasLoadedAt_={}; w.__D.dataAt_=0; }catch(e){} }   // 「前回の読み込みから2分以上たった」状態にそろえる（両方同じ条件）
+  const m=instrument(w);
+  if(name==='changed'){ sc.ver=2; sc.rev=2; w.syncIfChanged(); }
+  else if(name==='same'){ w.syncIfChanged(); }
+  else if(name==='fail'){ sc.ver=2; sc.rev=2; sc.fail.home=1; sc.fail.dash=2; w.syncIfChanged(); }
+  else if(name==='burst'){ sc.ver=2; sc.rev=2; for(const d of [0,500,1000,2000,3000,5000]){ setTimeout(()=>w.syncIfChanged(),d); } await sleep(5200); }
+  else if(name==='modal'){ w.__S.modal={x:1}; sc.ver=2; sc.rev=2; w.syncIfChanged(); }
+  else if(name==='logout'){ const before=totals(w); w.doLogout('x'); await sleep(300); const D=w.__D; const left=(D.daily.length+D.media.length+D.deposit.length)+(D.home?1:0); const cache=Object.keys(w.localStorage).filter(k=>k.indexOf('toriCache_')===0).length; clearInterval(m.timer); return { note:'ログアウト直後に残る数字(行数)/ブラウザの控え', value:left+' / '+cache, bad:left>0||cache>0 }; }
+  else if(name==='user_switch'){ clearInterval(m.timer); w.doLogout('x'); sc.user='B'; w.localStorage.setItem('toriSession',JSON.stringify({token:'tk-B',account:{id:'acc-B',name:'試験B',role:'社長'},sso:true})); const pl=btoa(JSON.stringify({sub:'user-B'})).replace(/=+$/,'').replace(/\+/g,'-').replace(/\//g,'_'); w.localStorage.setItem('nsportal_session_v1',JSON.stringify({at:'h.'+pl+'.s',rt:'rt'})); w.__S.auth=JSON.parse(w.localStorage.getItem('toriSession')); w.afterLogin(); w.fetchDataFast(); await idle(w,3000); const D=w.__D; const names=new Set(); D.media.forEach(r=>names.add(r.store)); D.daily.forEach(r=>names.add(r.store)); ((D.home&&D.home.stores)||[]).forEach(s=>names.add(s.storeName)); const bad=[...names].filter(n=>n!=='芝の鳥一代'); return { note:'Bの画面に出る店（Bは芝の鳥一代だけ見える）', value:[...names].join('、'), bad:bad.length>0 }; }
+  else if(name==='store_switch'){ clearInterval(m.timer); w.__App.store('鳥一代 はなれ'); await sleep(800); const sel=w.document.querySelector('select'); const txt=[...w.document.querySelectorAll('main, #app, body')].slice(-1)[0]; let body=w.document.body.cloneNode(true); body.querySelectorAll('select,option,script,style').forEach(e=>e.remove()); const t=body.innerText||''; const others=['芝の鳥一代','鳥一代 恵比寿'].filter(n=>t.indexOf(n)>=0); return { note:'店を切り替えた後、本文に出る別の店名（0が正しい）', value:others.length?others.join('、'):'なし', bad:others.length>0 }; }
+  await idle(w,2600); const r=done(w,m);
+  if(name==='modal'){ w.__S.modal=null; }
+  r.totals=totals(w); r.refreshFail=!!(w.__D.refreshFailAt_); r.badge=(w.document.querySelector('.sync-info')||{}).innerText||''; return r;
+}
+document.getElementById('go').onclick=async()=>{
+  const names=['changed','same','fail','burst','modal','logout','cache_other_user','user_switch','store_switch']; const res={}; const allnet=[];
+  for(const app of ['before','after']){ res[app]={}; for(const n of names){ document.getElementById('st').textContent=`${app} / ${n} …`; res[app][n]=await scn(app,n); } res[app].fresh=await scn(app,'totals_fresh'); }
+  window.__results=res;
+  const rows=[['場面','指標','直す前(main)','直した後']];
+  const cell=(a,b)=>`<td class="${(typeof a==='number'&&typeof b==='number')?(b<a?'ok':b>a?'ng':''):''}">${a}</td><td class="${(typeof a==='number'&&typeof b==='number')?(b<a?'ok':b>a?'ng':''):''}">${b}</td>`;
+  let h='<table><tr><th>場面</th><th>指標</th><th>直す前</th><th>直した後</th></tr>';
+  for(const n of ['changed','same','fail','burst','modal']){ h+=`<tr><td>${n}</td><td>最終の媒体行数 / 失敗の印</td><td>${res.before[n].totals.mediaRows} / ${res.before[n].refreshFail}</td><td>${res.after[n].totals.mediaRows} / ${res.after[n].refreshFail}</td></tr>`; for(const [k,lab] of [['emptyMs','数字が空だった時間(ms)'],['loadingMs','「読み込み中」が出ていた時間(ms)'],['renders','描き直し(回)'],['reloads','全体の読み直し(home取得回数)'],['gasData','GAS data 呼び出し(回)']]){ h+=`<tr><td>${n}</td><td>${lab}</td>${cell(res.before[n][k],res.after[n][k])}</tr>`; } }
+  h+=`<tr><td>logout</td><td>${res.before.logout.note}</td><td class="${res.before.logout.bad?'ng':'ok'}">${res.before.logout.value}</td><td class="${res.after.logout.bad?'ng':'ok'}">${res.after.logout.value}</td></tr>`;
+  h+=`<tr><td>別の利用者</td><td>${res.before.cache_other_user.note}</td><td class="${res.before.cache_other_user.bad?'ng':'ok'}">${res.before.cache_other_user.value}</td><td class="${res.after.cache_other_user.bad?'ng':'ok'}">${res.after.cache_other_user.value}</td></tr>`;
+  for(const [n,lab] of [['user_switch','別の利用者に切り替え'],['store_switch','店の切り替え']]){ h+=`<tr><td>${lab}</td><td>${res.before[n].note}</td><td class="${res.before[n].bad?'ng':'ok'}">${res.before[n].value}</td><td class="${res.after[n].bad?'ng':'ok'}">${res.after[n].value}</td></tr>`; }
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  h+=`<tr><td>合計の一致</td><td>更新後の合計 = 最初から読み直した合計</td><td class="${same(res.before.changed.totals,res.before.fresh.totals)?'ok':'ng'}">${same(res.before.changed.totals,res.before.fresh.totals)?'一致':'不一致 '+JSON.stringify(res.before.changed.totals)+' / '+JSON.stringify(res.before.fresh.totals)}</td><td class="${same(res.after.changed.totals,res.after.fresh.totals)?'ok':'ng'}">${same(res.after.changed.totals,res.after.fresh.totals)?'一致':'不一致 '+JSON.stringify(res.after.changed.totals)+' / '+JSON.stringify(res.after.fresh.totals)}</td></tr></table>`;
+  document.getElementById('out').innerHTML=h; const kinds={}; (window.__allnet||[]).forEach(x=>{ kinds[x.kind]=(kinds[x.kind]||0)+1; }); document.getElementById('net').textContent='仮の返事で受けた通信(件): '+JSON.stringify(kinds)+'\n本番への実通信: 0（stub.js が window.fetch・sendBeacon を全部受け、実際には外へ出さない）\n許可していない宛先(BLOCKED): '+(kinds.BLOCKED||0); document.getElementById('st').textContent='完了';
+};
+</script>
