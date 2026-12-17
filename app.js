@@ -3076,6 +3076,7 @@ async function fetchCtPendingCount_(){
 // 2026-12-17 TK-192: 定期確認・画面に戻ったとき・保存後の合図が重なっても「読み直し」は同時に1つだけ。実行中に来た分は終わった後に1回にまとめる。
 // 読み直し中は前の数字を出したまま（空にしない）。小さく「更新中」を出し、失敗したら「◯時◯分の数字」と出す（古い数字を新しく見せない）。
 let syncBusy_=false, syncAgain_=false, syncLastStart_=0, syncTimer_=null;
+const SYNC_MAX_MS_=180000;
 async function syncIfChanged(){
   if(!S.auth||!S.auth.token) return;
   if(syncBusy_){ syncAgain_=true; return; }
@@ -3085,9 +3086,13 @@ async function syncIfChanged(){
     return;
   }
   syncBusy_=true; syncLastStart_=Date.now();
-  try{ await syncIfChangedBody_(); }
+  let capT=null;
+  try{
+    // 上限の時間(3分)で必ず終わる: 返事が来ないまま止まっても syncBusy_ が下り、次の読み直しが止まらない
+    await Promise.race([ syncIfChangedBody_(), new Promise((_,rej)=>{ capT=setTimeout(()=>rej(new Error('sync_timeout')), SYNC_MAX_MS_); }) ]);
+  }
   catch(e){ markRefreshFail_(); }
-  finally{ syncBusy_=false; if(syncAgain_){ syncAgain_=false; setTimeout(syncIfChanged, 2000); } }
+  finally{ if(capT) clearTimeout(capT); syncBusy_=false; if(syncAgain_){ syncAgain_=false; setTimeout(syncIfChanged, 2000); } }
 }
 // 最後に「全部取れた」時刻(D.lastOkAt_)だけを表に出す。1つでも取れなかったら、その時刻のまま「◯時◯分の数字」と出す（新しい時刻にしない）。
 function refreshAllOk_(){

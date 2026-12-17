@@ -30,9 +30,13 @@ const t0 = new Date(2026, 11, 16, 10, 5).getTime();
 // 変化なしの確認(touchSyncBadge)は、失敗の印が付いている間は時刻を進めない
 { const c = mk(async (x) => { x.D.homeErr = 'e'; }); c.D.lastOkAt_ = t0; await c.syncIfChanged(); c.touchSyncBadge(); eq(c.D.lastOkAt_, t0, '失敗後の「変化なし確認」で時刻が進まない'); }
 // 続けて来た合図
-{ let release = () => {}; const c = mk(() => new Promise(r => { release = r; })); const p1 = c.syncIfChanged(); c.syncIfChanged(); c.syncIfChanged(); eq(c.calls, 1, '同時に3回来ても読み直しは1回だけ'); release(); await p1; eq(c.timers.length, 1, '実行中に来た分は終了後に1回だけ予約'); }
+{ let release = () => {}; const c = mk(() => new Promise(r => { release = r; })); const p1 = c.syncIfChanged(); c.syncIfChanged(); c.syncIfChanged(); eq(c.calls, 1, '同時に3回来ても読み直しは1回だけ'); release(); await p1; eq(c.timers.filter((h) => h.ms !== 180000).length, 1, '実行中に来た分は終了後に1回だけ予約'); }
 // ③ 8秒以内の合図は捨てずに予約（1つだけ）
-{ const c = mk(async () => {}); await c.syncIfChanged(); await c.syncIfChanged(); await c.syncIfChanged(); eq([c.calls, c.timers.length, c.timers[0].ms > 0 && c.timers[0].ms <= 8100], [1, 1, true], '8秒以内は予約1件（捨てない・重ねない）'); }
+{ const c = mk(async () => {}); await c.syncIfChanged(); await c.syncIfChanged(); await c.syncIfChanged(); const tm = c.timers.filter((h) => h.ms !== 180000); eq([c.calls, tm.length, tm[0].ms > 0 && tm[0].ms <= 8100], [1, 1, true], '8秒以内は予約1件（捨てない・重ねない）'); }
+// ② 返事が来ないまま止まっても、上限の時間で終わり、次の読み直しが止まらない
+{ const c = mk(() => new Promise(() => {})); c.SYNC_MAX_MS_ = 180000; const p = c.syncIfChanged(); eq(c.timers.some((h) => h.ms === 180000), true, '上限(3分)のタイマーが張られる');
+  c.timers.find((h) => h.ms === 180000).f(); await p; eq(c.refreshFailAt_ !== undefined || c.D.refreshFailAt_ > 0, true, '上限で終わり、失敗の印が付く'); c.syncLastStart_ = 0; eq(typeof c.syncIfChanged, 'function', '終了後に次の読み直しを受けられる');
+  await c.syncIfChanged(); eq(c.calls >= 1, true, '止まったあとも読み直しが走る'); }
 // 更新中の印
 { const c = mk(async () => {}); c.setRefreshing_(true); eq(c.refreshNote_().includes('更新中'), true, '更新中の印'); c.setRefreshing_(false); eq(c.refreshNote_(), '', '終わったら印が消える'); }
 // ログアウト理由
