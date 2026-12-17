@@ -2655,7 +2655,7 @@ async function freshnessFromSupabase_(){
 // 失敗時は何も変えない（＝従来どおりGAS bqDailyStoreが読まれる）。成功すると D.daily=確定(kd)・gasLoaded_.daily=true で
 // GASの日次読みを省略する。旧経路へは localStorage.kd_full=0 で即戻せる。
 const KD_FULL_ = (()=>{ try{ return localStorage.getItem('kd_full')!=='0'; }catch(e){ return true; } })();
-// dashboard-summary の同時の数を絞る（遅いDBに14本を同時に出さない・TK-193）。待ちは先着順。止まった1本が席を取り続けないよう、1本ごとに120秒で打ち切る。
+// dashboard-summary の同時の数を絞る（遅いDBに14本を同時に出さない・読み直し軽量化）。待ちは先着順。止まった1本が席を取り続けないよう、1本ごとに120秒で打ち切る。
 const DASH_CONC_=5; let dashActive_=0; const dashWaiters_=[];
 async function dashSlot_(fn){
   if(dashActive_>=DASH_CONC_) await new Promise(r=>dashWaiters_.push(r));   // 席は空いた瞬間に待っている本へ直接渡される（数は増えない）
@@ -2852,7 +2852,7 @@ async function fetchKdFull_(){
     return true;
   }catch(e){ logApiPerf_('kd_full:daily', nowMs_()-t0, false, 'exception'); return false; }
 }
-// 全データの読み込みが動いている間の印。ログイン直後の最初の読み込みの途中で、タブの切り替え・定期の確認が重ねて全部読み直すのを防ぐ（TK-193）
+// 全データの読み込みが動いている間の印。ログイン直後の最初の読み込みの途中で、タブの切り替え・定期の確認が重ねて全部読み直すのを防ぐ（読み直し軽量化）
 const fdfRuns_=new Set(); const FDF_STALE_MS_=300000;
 async function fetchDataFast(opts){ const run={ t:Date.now() }; fdfRuns_.add(run); try{ return await fetchDataFastBody_(opts); } finally{ fdfRuns_.delete(run); } }
 // 全データ読み込みが動いているか。5分を過ぎても終わらない読み込み(止まった通信)は無視する＝定期の確認が永久に止まらない
@@ -3116,7 +3116,7 @@ async function fetchCtPendingCount_(){
 // 読み直し中は前の数字を出したまま（空にしない）。小さく「更新中」を出し、失敗したら「◯時◯分の数字」と出す（古い数字を新しく見せない）。
 let syncBusy_=false, syncAgain_=false, syncLastStart_=0, syncTimer_=null;
 const SYNC_MAX_MS_=180000;
-// 失敗が続く間は読み直しの間隔を 60秒→2分→4分→8分 とのばし、成功したら60秒に戻す（遅いときに全部の読み直しを重ねて負担を増やさない・TK-193）。
+// 失敗が続く間は読み直しの間隔を 60秒→2分→4分→8分 とのばし、成功したら60秒に戻す（遅いときに全部の読み直しを重ねて負担を増やさない・読み直し軽量化）。
 // タブに戻ったとき・保存の合図も同じ間隔を守る。人が「↻ 更新」を押したときだけは、すぐ1回読み直す（App.refresh は syncIfChanged を通らない）。
 const SYNC_BACKOFF_S_=[60,120,240,480];
 let syncFails_=0, syncNextAt_=0;
@@ -3297,7 +3297,7 @@ const PORTAL_LS_KEY='nsportal_session_v1';
 function portalSession(){
   try{ const raw=localStorage.getItem(PORTAL_LS_KEY); return raw?JSON.parse(raw):null; }catch(e){ return null; }
 }
-// ポータルのログイン(JWT)を取り出す（TK-193で作り直し）。
+// ポータルのログイン(JWT)を取り出す（読み直し軽量化で作り直し）。
 // (a) 期限(exp)を手元で見て、2分以上の余裕があれば /auth/v1/user へ確認に行かずそのまま使う（14本読んでも確認は0回）。401が返ったときだけ force で取り直す。
 // (b) 取り直しは同時に1本だけ（ほかの呼び出しはその結果を待つ）。
 // (c) ログイン情報を消すのは、鍵が無効とはっきり分かる返事（400/401 で invalid_grant・refresh_token_not_found・already used 等）のときだけ。429・500番台・通信切れでは消さない（DBが遅いだけでポータルまで一斉ログアウトにしない）。

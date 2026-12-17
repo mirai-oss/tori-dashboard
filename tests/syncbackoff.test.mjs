@@ -1,4 +1,4 @@
-// TK-193 試験: 読み込みが失敗し続ける作り物の応答で、10分間の読み込みの回数（直す前=origin版 と 直した後=今のapp.js）
+// 読み直し軽量化 試験: 読み込みが失敗し続ける作り物の応答で、10分間の読み込みの回数（直す前=origin版 と 直した後=今のapp.js）
 import fs from 'fs'; import { execSync } from 'child_process';
 const root = new URL('../', import.meta.url).pathname;
 const afterSrc = fs.readFileSync(root + 'app.js', 'utf8');

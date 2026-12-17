@@ -1,4 +1,4 @@
-// TK-193 1回目の試験: 同時の数の上限・401で止める/戻る・全読み込み中は重ねない
+// 読み直し軽量化 1回目の試験: 同時の数の上限・401で止める/戻る・全読み込み中は重ねない
 import fs from 'fs';
 const src = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const cut = (a, b) => { const i = src.indexOf(a), j = src.indexOf(b, i); if (i < 0 || j < 0) throw new Error('not found ' + a); return src.slice(i, j); };
