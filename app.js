@@ -199,7 +199,6 @@ function matchChildStore(name){
 // 広告等の店舗名を { own:表示名, parent:売上側の親店舗 } に解決（子店舗は親の下に別表示）。見つからなければ null
 function resolveStoreEx(name){
   if(!name) return null;
-  if(isHqName_(name)) return { own:HQ_LABEL_, parent:HQ_LABEL_ };   // 本社と本部は1つの「本社」にまとめる(版343)
   const mapped=(D.storeAlias&&D.storeAlias[name])||AD_STORE_ALIAS[name]||name;   // 対応表で別表記を吸収
   const child=matchChildStore(mapped);                                            // サブブランド判定
   const cp=child?parentOfStore(child):null;
@@ -6399,6 +6398,7 @@ function plAgg(scopeSet, selN, a, b, excludeSet){
     if(!bySub[k][r.item]) bySub[k][r.item]={};
     bySub[k][r.item][sub]=(bySub[k][r.item][sub]||0)+r.amount;
   };
+  const hqSel=!!(scopeSet&&scopeSet.has&&scopeSet.has(HQ_LABEL_));
   for(const r of D.pl){
     if(r.t<a||r.t>b) continue;
     if(!r.store){
@@ -6406,7 +6406,7 @@ function plAgg(scopeSet, selN, a, b, excludeSet){
       add(r); common+=r.amount;
       continue;
     }
-    const res=(r.store in rc)?rc[r.store]:(rc[r.store]=resolveStoreEx(r.store));
+    const res=(r.store in rc)?rc[r.store]:(rc[r.store]=(hqSel&&isHqName_(r.store))?{ own:HQ_LABEL_, parent:HQ_LABEL_ }:resolveStoreEx(r.store));   // 「本社」を選んだときだけ、本社と本部を1つの本社にまとめる(版343・他の画面には影響しない)
     if(!res){ unmatched[r.store]=(unmatched[r.store]||0)+r.amount; continue; }
     if(!scopeSet.has(res.parent)) continue;
     if(excludeSet && excludeSet.size && r.item==='媒体販促費（自動）'){

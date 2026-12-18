@@ -70,7 +70,7 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
      [null, 'セントラルキッチン', null, '芝の鳥一代', 'セントラルキッチン'], 'CK: PL画面でだけ選べる・他の画面では全店のまま・営業中でなければ今までどおり');
   eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), !/（費用のみ）/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン」を選択肢に足す(「費用のみ」とは書かない＝売上が出ても表示がうそにならない)'); }
 // 本社をPL画面の店舗プルダウンで選べる・本社と本部を1つにまとめ、割り振った人件費を内訳の1行として足す(版343)
-{ eq([/const HQ_LABEL_='本社';/.test(src), /function plOnlyStoreNames_\(\)\{ return \[HQ_LABEL_\]\.concat\(D\.ckNames_\|\|\[\]\); \}/.test(src), /if\(isHqName_\(name\)\) return \{ own:HQ_LABEL_, parent:HQ_LABEL_ \};/.test(src)], [true, true, true], '本社: 名前の定義・本社と本部を1つの「本社」に解決する');
+{ eq([/const HQ_LABEL_='本社';/.test(src), /function plOnlyStoreNames_\(\)\{ return \[HQ_LABEL_\]\.concat\(D\.ckNames_\|\|\[\]\); \}/.test(src), !/if\(isHqName_\(name\)\) return \{ own:HQ_LABEL_/.test(src), /\(hqSel&&isHqName_\(r\.store\)\)\?\{ own:HQ_LABEL_, parent:HQ_LABEL_ \}:resolveStoreEx\(r\.store\)/.test(src)], [true, true, true, true], '本社: 名前の定義・resolveStoreExは今のまま(他の画面に影響しない)・plAggで「本社」を選んだときだけ本社と本部を1つにまとめる');
   eq([/scopeSet\.has\(HQ_LABEL_\)\)\{/.test(src), /本社に割り振った人件費（給与の振り分け）/.test(src), /return \{ byCat, catTotal, total, common, unmatched, bySub, hqLaborUnknown \};/.test(src)], [true, true, true], '本社: 本社を選んだときだけ割り振りの人件費を内訳に足す・読めないときは印');
   eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src)], [true], '本社: PL画面・全店権限の人だけプルダウンに「本社」を足す');
   eq([/本社＝「N-Style 本社」と「本部」の行をまとめた表示です/.test(src)], [true], '本社: 注記');
