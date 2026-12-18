@@ -38,4 +38,5 @@ eq([/D\.hqLaborReadable_=!!\(hq&&hq\.size&&seen>0\)/.test(src), /unk\?UNK:yen\(h
   const { hqAgg_ } = mk(pl2, { '2026-10': 300, '2026-11': 400 }); const r = hqAgg_(T(2026, 10, 1), T(2026, 11, 30)); eq([r.L], [955], '10月はPLの人件費555を使い(300は足さない)・11月はPLに無いので割り振り400を足す=955'); }
 { const pl3 = [{ t: T(2026, 11), store: '本部', item: '給与', cat: 'L', amount: 50 }];
   const { hqAgg_ } = mk(pl3, { '2026-11': 400, '2026-12': 10, '2027-01': 20 }); const r = hqAgg_(T(2026, 11, 1), T(2027, 1, 31)); eq([r.L], [80], '11月〜翌1月(年またぎ): 11月=PLの50・12月=10・1月=20 → 80'); }
+eq([/const X='※本社の人件費を除く'/.test(src), /unk\?'確認できません':Math\.round\(hO\)/.test(src), /unk\?\(Math\.round\(aO\)\+X\):Math\.round\(aO\)/.test(src), /unk\?\(Math\.round\(aL\)\+X\)/.test(src)], [true, true, true, true], 'CSVも読めないときは「確認できません」/「※本社の人件費を除く」');
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

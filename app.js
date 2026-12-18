@@ -8588,8 +8588,9 @@ function viewPL(){
       const unk=hqA.laborUnknown, UNK='<span class="mut" title="本社に割り振った人件費を読み込めていません（0円ではありません）">確認できません</span>';
       h+=`<tr><td>本社（記録のある分）</td><td>—</td><td>${ny(hG)}</td><td>${unk?UNK:yen(hqA.L)}</td><td>${yen(hqA.A)}</td><td>${yen(hqA.E)}</td><td class="neg">${unk?UNK:ny(hO)}</td><td class="mut">—</td></tr>
         <tr class="total"><td>会社全体（本社を引いたあと）${unk?'<div class="mut" style="font-weight:400;font-size:11px">人件費の一部（本社分）を確認できません</div>':''}</td><td>${yen(aS)}</td><td>${yen(aG)}</td><td>${yen(aL)}${unk?'<span class="mut">＋</span>':''}</td><td>${yen(aA)}</td><td>${yen(aE)}</td><td class="${aO>=0?'pos':'neg'}">${ny(aO)}${unk?'<span class="mut" title="本社の人件費を除いた値です">※</span>':''}</td><td>${aS>0?(aO/aS*100).toFixed(1)+'%':'—'}${unk?'<span class="mut">※</span>':''}</td></tr>`;
-      expC.push(['本社（記録のある分）',0,Math.round(hG),unk?'確認できません':Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),Math.round(hO),'—']);
-      expC.push(['会社全体（本社を引いたあと）',Math.round(aS),Math.round(aG),Math.round(aL),Math.round(aA),Math.round(aE),Math.round(aO),aS>0?(aO/aS*100).toFixed(1)+'%':'—']);
+      const X='※本社の人件費を除く';   // 読めないときのCSVは、数字の横に注記を付ける（画面と同じ）
+      expC.push(['本社（記録のある分）',0,Math.round(hG),unk?'確認できません':Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),unk?'確認できません':Math.round(hO),'—']);
+      expC.push(['会社全体（本社を引いたあと）'+(unk?'（人件費の一部＝本社分を確認できません）':''),Math.round(aS),Math.round(aG),unk?(Math.round(aL)+X):Math.round(aL),Math.round(aA),Math.round(aE),unk?(Math.round(aO)+X):Math.round(aO),aS>0?(aO/aS*100).toFixed(1)+'%'+(unk?X:''):'—']);
     }
     h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費だけ</b>です。<b>家賃・役員報酬は入っていません</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。${hqA.laborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。※は本社の人件費を除いた値です。</b>':''}</div>`:''}</div>`;
     EXPORT.push({ title:'店舗別損益比較（'+mLabel+'）', headers:['店舗','売上高','粗利','人件費','広告費','経費','営業利益','利益率'], rows:expC });
