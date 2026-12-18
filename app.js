@@ -2506,6 +2506,40 @@ function adoptKdDaily_(){
 // 現状は検証パネル（plShadowCompareNote_）の一般化にのみ使い、本番のKPI/PL表はまだ触らない
 // （全社共通経費がkd_側に無い既知のギャップをP確認待ちのため。D.plKdはいつでも安全にnullの
 // まま扱えるよう、参照側は必ずnullチェック・見つからない行はフォールバックする設計にすること）。
+// ---- 本社の費用を全店の合計に入れる（表示だけ・記録のある分だけ先に）----
+// 本社に当たる店は2つ（どちらも非稼働・場所の種類=hq）: 「N-Style 本社」「本部」。売上が無いので店の一覧には出ない。
+// 入れるもの: 本社あての請求書(PLの行)と、本社に割り振った人件費(kd_pl_monthly_summary の labor_total)。家賃・役員報酬は入っていない。
+// 店ごとの利益は今のまま。「店の合計」と「会社全体（本社を引いたあと）」を並べて出す。
+const HQ_NAMES_=['N-Style 本社','本部'];
+function isHqName_(nm){ return HQ_NAMES_.indexOf(String(nm||'').trim())>=0; }
+async function loadHqIds_(jwt){
+  if(D.hqIds_) return D.hqIds_;
+  try{
+    const res=await fetch(SSO_SUPA_URL+'/rest/v1/stores?select=id,name&location_type=eq.hq',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt } });
+    if(!res.ok) return null;
+    const j=await res.json().catch(()=>null); if(!Array.isArray(j)) return null;
+    D.hqIds_=new Set(j.map(r=>r.id)); return D.hqIds_;
+  }catch(e){ return null; }
+}
+// 本社の費用の集計: a〜b(日付ms)。戻り値 { F,L,A,E, has, laborFromSummary }
+function hqAgg_(a,b){
+  const o={ F:0, L:0, A:0, E:0, has:false, laborFromSummary:false };
+  for(const r of (D.pl||[])){
+    if(r.t<a||r.t>b||!isHqName_(r.store)) continue;
+    const k=r.cat||'O'; const v=Number(r.amount)||0;
+    if(k==='F') o.F+=v; else if(k==='L') o.L+=v; else if(k==='A') o.A+=v; else o.E+=v;   // R・Oは経費
+    o.has=true;
+  }
+  if(o.L===0&&D.hqLaborByYm_){   // 本社に割り振った人件費（月ごと・PLの行に人件費が無いときだけ使う＝二重にしない）
+    const d=new Date(a), e=new Date(b);
+    for(let y=d.getFullYear(), m=d.getMonth(); y<e.getFullYear()||(y===e.getFullYear()&&m<=e.getMonth()); m++){
+      if(m>11){ m=0; y++; }
+      const ym=y+'-'+String(m+1).padStart(2,'0'); const v=D.hqLaborByYm_[ym]; if(v){ o.L+=v; o.laborFromSummary=true; o.has=true; }
+      if(y===e.getFullYear()&&m>=e.getMonth()) break;
+    }
+  }
+  return o;
+}
 async function fetchPlKd_(force){
   if(!authed_()) return;
   if(!force && D.plKd && (nowMs_()-D.plKdAt)<300000) return;   // 5分以内の再取得はスキップ（SWR）
@@ -2529,6 +2563,11 @@ async function fetchPlKd_(force){
       offset+=page.length;
     }
     logApiPerf_('kd_pl_monthly_summary:shadow', nowMs_()-t0, true, '');
+    try{   // 本社に割り振った人件費(月別)。本社の店IDは stores から取る（取れない/見えないときは何も足さない）
+      const hq=await loadHqIds_(jwt); const by={};
+      if(hq&&hq.size) rowsAll.forEach(r=>{ if(hq.has(r.store_id)&&Number(r.labor_total)>0) by[r.year_month]=(by[r.year_month]||0)+Number(r.labor_total); });
+      D.hqLaborByYm_=by;
+    }catch(e){ D.hqLaborByYm_=D.hqLaborByYm_||{}; }
     D.plKd=rowsAll.map(r=>({
       store:storeNameById_(r.store_id)||'', ym:r.year_month,
       sales:Number(r.sales||0), costTotal:Number(r.cost_total||0), laborTotal:Number(r.labor_total||0),
@@ -8532,9 +8571,19 @@ function viewPL(){
         <td class="${o1>=0?'pos':'neg'}" style="font-weight:700">${o1<0?'▲'+yen(-o1).slice(1):yen(o1)}</td><td class="${o1>=0?'pos':'neg'}">${orate}</td></tr>`;
       expC.push([nm,Math.round(sales1),Math.round(g1),Math.round(l1),Math.round(a1),Math.round(e1),Math.round(o1),orate]);
     });
-    h+=`<tr class="total"><td>合計</td><td>${yen(tS)}</td><td>${yen(tG)}</td><td>${yen(tL)}</td><td>${yen(tA)}</td><td>${yen(tE)}</td>
+    const hqA=hqAgg_(mS,mE), showHq=!multiActive&&hqA.has;
+    h+=`<tr class="total"><td>${showHq?'店の合計（今までと同じ）':'合計'}</td><td>${yen(tS)}</td><td>${yen(tG)}</td><td>${yen(tL)}</td><td>${yen(tA)}</td><td>${yen(tE)}</td>
       <td class="${tO>=0?'pos':'neg'}">${tO<0?'▲'+yen(-tO).slice(1):yen(tO)}</td><td>${tS>0?(tO/tS*100).toFixed(1)+'%':'—'}</td></tr>`;
-    h+=`</tbody></table></div></div>`;
+    if(showHq){
+      const hG=-hqA.F, hO=hG-hqA.L-hqA.A-hqA.E;
+      const aS=tS, aG=tG+hG, aL=tL+hqA.L, aA=tA+hqA.A, aE=tE+hqA.E, aO=tO+hO;
+      const ny=(x)=>x<0?'▲'+yen(-x).slice(1):yen(x);
+      h+=`<tr><td>本社（記録のある分）</td><td>—</td><td>${ny(hG)}</td><td>${yen(hqA.L)}</td><td>${yen(hqA.A)}</td><td>${yen(hqA.E)}</td><td class="neg">${ny(hO)}</td><td class="mut">—</td></tr>
+        <tr class="total"><td>会社全体（本社を引いたあと）</td><td>${yen(aS)}</td><td>${yen(aG)}</td><td>${yen(aL)}</td><td>${yen(aA)}</td><td>${yen(aE)}</td><td class="${aO>=0?'pos':'neg'}">${ny(aO)}</td><td>${aS>0?(aO/aS*100).toFixed(1)+'%':'—'}</td></tr>`;
+      expC.push(['本社（記録のある分）',0,Math.round(hG),Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),Math.round(hO),'—']);
+      expC.push(['会社全体（本社を引いたあと）',Math.round(aS),Math.round(aG),Math.round(aL),Math.round(aA),Math.round(aE),Math.round(aO),aS>0?(aO/aS*100).toFixed(1)+'%':'—']);
+    }
+    h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費だけ</b>です。<b>家賃・役員報酬は入っていません</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。</div>`:''}</div>`;
     EXPORT.push({ title:'店舗別損益比較（'+mLabel+'）', headers:['店舗','売上高','粗利','人件費','広告費','経費','営業利益','利益率'], rows:expC });
   }
 
@@ -8544,7 +8593,7 @@ function viewPL(){
   h+=plShadowCompareNote_(sc, mS, mE, curMonthYm_);
 
   // ---- 未突合のPL店舗名 ----
-  const umKeys=Object.keys(exCur.unmatched);
+  const umKeys=Object.keys(exCur.unmatched).filter(k=>!(!selN&&sc.length>1&&!multiActive&&isHqName_(k)));   // 本社は上の比較表に出すので、ここには出さない
   if(umKeys.length){
     h+=`<div class="panel"><div class="panel-head"><div><h3 style="color:#b5502f">⚠ 売上店舗と一致しなかったPL店舗名（${mLabel}）</h3>
       <div class="sub">下の店舗名は売上側と一致せず、上のPLに含まれていません。DB_店舗名対応（統合）または DB_店舗親子（サブブランド）で紐づけできます</div></div></div>
