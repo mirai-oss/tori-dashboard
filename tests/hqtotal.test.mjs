@@ -62,4 +62,11 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   const A = mkA(D1);
   eq([A.allStores(), A.ckPlStores_(A.allStores(), T(2026, 12, 1), T(2026, 12, 31)), A.ckPlStores_(A.allStores(), T(2026, 11, 1), T(2026, 11, 30))], [['芝の鳥一代', '鳥一代 新橋'], ['セントラルキッチン'], []], 'CKに売上が出たあとも店の一覧から外れ、売上のある月は合計用の行として出る');
   const D2 = { ckNames_: [], pl: [], daily: D1.daily }; eq(mkA(D2).allStores(), ['芝の鳥一代', 'セントラルキッチン', '鳥一代 新橋'], '営業中でないCK(名前なし)は今までどおり'); }
+// セントラルキッチンをPL画面の店舗プルダウンで選べる・他の画面では選ばれない扱い(版341)
+{ const grab = (fn) => { const i = src.indexOf('function ' + fn); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+  const mkS = (S, D) => new Function('ctx', `with(ctx){ ${grab('selStoreName')}\n return { selStoreName }; }`)({ S, D });
+  const D3 = { ckNames_: ['セントラルキッチン'] };
+  eq([mkS({ store: 'all', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, D3).selStoreName(), mkS({ store: '芝の鳥一代', tab: 'dash' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, {}).selStoreName()],
+     [null, 'セントラルキッチン', null, '芝の鳥一代', 'セントラルキッチン'], 'CK: PL画面でだけ選べる・他の画面では全店のまま・営業中でなければ今までどおり');
+  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length&&D\.ckNames_\)\?D\.ckNames_\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), /（費用のみ）<\/option>/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン（費用のみ）」を選択肢に足す'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

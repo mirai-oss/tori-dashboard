@@ -1758,7 +1758,11 @@ function requireFeature(feature){
   toast('この操作の権限がありません（管理者にご確認ください）');
   return false;
 }
-function selStoreName(){ return S.store==='all'?null:S.store; }
+function selStoreName(){
+  if(S.store==='all') return null;
+  if(S.tab!=='pl'&&D.ckNames_&&D.ckNames_.indexOf(S.store)>=0) return null;   // セントラルキッチンはPL画面でだけ選べる(他の画面では全店のまま・版341)
+  return S.store;
+}
 
 /* ---------------- 集計 ---------------- */
 /* ===== F/L/FL 共通定義（TK-252 店舗日報v2・DBの fl_metrics_* / fl_delivery_tax_divisor() と同じ定義） =====
@@ -3928,8 +3932,10 @@ function storeSegHtml(){
   const sc=scopeStores();
   if(sc.length<=1) return '';
   const allLabel=sc.length===allStores().length?'全店':'担当店舗 合算';
+  const ckOpt=(S.tab==='pl'&&sc.length===allStores().length&&D.ckNames_)?D.ckNames_.filter(n=>sc.indexOf(n)<0):[];   // PL画面だけ、営業中のセントラルキッチンも選べる(平均・順位・他の画面の一覧には入れない・版341)
   const opts=[`<option value="all" ${S.store==='all'?'selected':''}>${esc(allLabel)}</option>`]
-    .concat(sc.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`)).join('');
+    .concat(sc.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`))
+    .concat(ckOpt.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}（費用のみ）</option>`)).join('');
   return `<div class="store-pick no-print">
     <span class="sp-lb">🏪 店舗</span>
     <select onchange="App.store(this.value)">${opts}</select>
