@@ -54,6 +54,12 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   eq([/const ckX=\(!selN&&!multiActive\)\?ckPlStores_\(sc,mS,mE\):\[\];/.test(src), /ckX\.forEach\(n=>scopeSet\.add\(n\)\);/.test(src), /const cmpStores=multiActive\?multiStores:sc\.concat\(ckX\);/.test(src)], [true,true,true], 'CK: 全店表示のときだけ上の合計と店舗別の表に入る(店の絞り・複数選択では入れない)');
   eq([/const isCk=ckX\.indexOf\(nm\)>=0;/.test(src), /費用のみ（平均・順位には入れません）/.test(src), /店の合計（セントラルキッチンを含む・本社を除く）/.test(src)], [true,true,true], 'CK: 行の注記・店ごとのPLへは移れない・合計の見出し');
   eq(/D\.ckNames_&&D\.ckNames_\.indexOf\(String\(mapped\)\.trim\(\)\)>=0\)\{ const nm=String\(mapped\)\.trim\(\); return \{ own:nm, parent:nm \}; \}/.test(src), true, 'CK: PLの行の店名を解決できる(営業中のCKだけ)');
-  const ck = new Function('ctx', `with(ctx){ ${src.slice(src.indexOf('function ckPlStores_'), src.indexOf('const HQ_NAMES_') > 0 ? src.indexOf('function ckPlStores_') + 400 : 0).split('\n}\n')[0]}\n}; return ckPlStores_; }`)({ D: { ckNames_: ['セントラルキッチン'], pl: [{ t: T(2026, 12), store: 'セントラルキッチン' }, { t: T(2026, 10), store: 'セントラルキッチン' }] } });
-  eq([ck([], T(2026, 12, 1), T(2026, 12, 31)), ck([], T(2026, 11, 1), T(2026, 11, 30)), ck(['セントラルキッチン'], T(2026, 12, 1), T(2026, 12, 31))], [['セントラルキッチン'], [], []], 'CK: PLの行がある期間だけ出す・売上の店に既にあれば二重にしない'); }
+}
+// CKに売上が出たあとも、店の一覧(allStores)・平均・順位には入れない。PLの行か売上の行がある期間は表に出す(版340)
+{ const grab = (fn, ctx) => { const i = src.indexOf('function ' + fn); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+  const mkA = (D) => new Function('ctx', `with(ctx){ ${grab('allStores')}\n${grab('ckPlStores_')}\n return { allStores, ckPlStores_ }; }`)({ D, canonStoreOrder: () => ['芝の鳥一代', 'セントラルキッチン', '鳥一代 新橋'], CANON_STORES: [] });
+  const D1 = { ckNames_: ['セントラルキッチン'], pl: [], daily: [{ store: '芝の鳥一代', t: T(2026, 12) }, { store: 'セントラルキッチン', t: T(2026, 12) }, { store: '鳥一代 新橋', t: T(2026, 12) }] };
+  const A = mkA(D1);
+  eq([A.allStores(), A.ckPlStores_(A.allStores(), T(2026, 12, 1), T(2026, 12, 31)), A.ckPlStores_(A.allStores(), T(2026, 11, 1), T(2026, 11, 30))], [['芝の鳥一代', '鳥一代 新橋'], ['セントラルキッチン'], []], 'CKに売上が出たあとも店の一覧から外れ、売上のある月は合計用の行として出る');
+  const D2 = { ckNames_: [], pl: [], daily: D1.daily }; eq(mkA(D2).allStores(), ['芝の鳥一代', 'セントラルキッチン', '鳥一代 新橋'], '営業中でないCK(名前なし)は今までどおり'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

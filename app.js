@@ -1668,7 +1668,8 @@ function canonStoreOrder(){
 }
 function allStores(){
   const inData={}; D.daily.forEach(r=>inData[r.store]=1);
-  const order=canonStoreOrder();
+  if(D.ckNames_&&D.ckNames_.length) D.ckNames_.forEach(n=>{ delete inData[n]; });   // 営業中のセントラルキッチンは、売上が出ても店の一覧・平均・順位には入れない(社長決定・版340)。合計にはPL画面などで別に足す
+  const order=canonStoreOrder().filter(n=>!(D.ckNames_&&D.ckNames_.indexOf(n)>=0));
   const list=order.filter(n=>inData[n]);
   Object.keys(inData).forEach(n=>{ if(!list.includes(n)) list.push(n); });
   return list.length?list:order.slice();
@@ -2525,10 +2526,12 @@ async function loadCkNames_(jwt){
     D.ckNames_=j.map(r=>String(r.name||'').trim()).filter(Boolean); return D.ckNames_;
   }catch(e){ return null; }
 }
-// 売上の店(sc)に無い営業中のCKで、a〜b(日付ms)にPLの行があるものの名前
+// 営業中のCKで、a〜b(日付ms)にPLの行か売上の行があるものの名前（売上が出たあとも同じ行に乗る）
 function ckPlStores_(sc,a,b){
   const names=(D.ckNames_||[]).filter(n=>sc.indexOf(n)<0); if(!names.length) return [];
-  const has={}; for(const r of (D.pl||[])){ if(r.t>=a&&r.t<=b&&names.indexOf(String(r.store||'').trim())>=0) has[String(r.store).trim()]=1; }
+  const has={};
+  for(const r of (D.pl||[])){ if(r.t>=a&&r.t<=b&&names.indexOf(String(r.store||'').trim())>=0) has[String(r.store).trim()]=1; }
+  for(const r of (D.daily||[])){ if(r.t>=a&&r.t<=b&&names.indexOf(String(r.store||'').trim())>=0) has[String(r.store).trim()]=1; }
   return names.filter(n=>has[n]);
 }
 async function loadHqIds_(jwt){
