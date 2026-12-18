@@ -5,7 +5,7 @@ const a = src.indexOf("const HQ_NAMES_"), b = src.indexOf('async function fetchP
 const code = src.slice(a, b);
 let ok = 0, ng = 0; const eq = (x, y, n) => { if (JSON.stringify(x) === JSON.stringify(y)) { ok++; console.log('ok', n); } else { ng++; console.log('NG', n, JSON.stringify(x), JSON.stringify(y)); } };
 const T = (y, m, d = 15) => new Date(y, m - 1, d).getTime();
-const mk = (pl, lab) => new Function('ctx', `with(ctx){ ${code}; return { hqAgg_, isHqName_ }; }`)({ D: { pl, hqLaborByYm_: lab }, SSO_SUPA_URL: 'u', SSO_SUPA_KEY: 'k', fetch: async () => ({ ok: false }) });
+const mk = (pl, lab) => new Function('ctx', `with(ctx){ ${code}; return { hqAgg_, isHqName_ }; }`)({ adYm_: (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }, D: { pl, hqLaborByYm_: lab, hqLaborReadable_: lab !== undefined && lab !== null && lab !== 'unreadable' }, SSO_SUPA_URL: 'u', SSO_SUPA_KEY: 'k', fetch: async () => ({ ok: false }) });
 const pl = [
   { t: T(2026, 10), store: '本部', item: '支払手数料', cat: 'O', amount: 1000 },
   { t: T(2026, 10), store: 'N-Style 本社', item: '通信費', cat: 'O', amount: 200 },
@@ -28,5 +28,14 @@ const pl = [
 { const { isHqName_ } = mk([], {}); eq([isHqName_('本部'), isHqName_(' N-Style 本社 '), isHqName_('芝の鳥一代'), isHqName_('')], [true, true, false, false], '本社の名前判定'); }
 // 表示の構造: 比較表の合計の下に2行・注記・本社は未突合パネルから外す・店ごとの値は触らない
 eq([/店の合計（今までと同じ）/.test(src), /会社全体（本社を引いたあと）/.test(src), /家賃・役員報酬は入っていません/.test(src), /isHqName_\(k\)/.test(src)], [true, true, true, true], '合計の2通り・注記・未突合パネルから本社を外す');
-eq(/const hqA=hqAgg_\(mS,mE\), showHq=!multiActive&&hqA\.has;/.test(src), true, '複数店舗の個別選択のときは出さない・本社の記録が無ければ出さない');
+eq(/const hqA=hqAgg_\(mS,mE\), showHq=!multiActive&&\(hqA\.has\|\|\(hqA\.laborUnknown&&!!\(D\.pl&&D\.pl\.length\)\)\);/.test(src), true, '複数店舗の個別選択のときは出さない・本社の記録が無ければ出さない');
+// ①(司令塔の指摘) 読めていないときは0と出さず「確認できません」
+{ const { hqAgg_ } = mk(pl, null); const r = hqAgg_(T(2026, 10, 1), T(2026, 10, 31)); eq([r.laborUnknown, r.L, r.E], [true, 0, 1200], '割り振りの集計が無い(未取得・失敗)ときは laborUnknown=true(0ではない)'); }
+{ const { hqAgg_ } = mk(pl, {}); const r = hqAgg_(T(2026, 12, 1), T(2026, 12, 31)); eq([r.laborUnknown, r.L], [false, 0], '読めていて本当に0の月は 0(確認できません にしない)'); }
+eq([/D\.hqLaborReadable_=!!\(hq&&hq\.size&&seen>0\)/.test(src), /unk\?UNK:yen\(hqA\.L\)/.test(src), /人件費の一部（本社分）を確認できません/.test(src)], [true, true, true], '本社の店IDが取れない/本社の行が1つも見えないときは読めていない扱い・表に「確認できません」');
+// ②(指摘) 月ごとに「その月のPLの行に人件費があれば足さない・無ければ足す」
+{ const pl2 = [{ t: T(2026, 10), store: '本部', item: '給与', cat: 'L', amount: 555 }];
+  const { hqAgg_ } = mk(pl2, { '2026-10': 300, '2026-11': 400 }); const r = hqAgg_(T(2026, 10, 1), T(2026, 11, 30)); eq([r.L], [955], '10月はPLの人件費555を使い(300は足さない)・11月はPLに無いので割り振り400を足す=955'); }
+{ const pl3 = [{ t: T(2026, 11), store: '本部', item: '給与', cat: 'L', amount: 50 }];
+  const { hqAgg_ } = mk(pl3, { '2026-11': 400, '2026-12': 10, '2027-01': 20 }); const r = hqAgg_(T(2026, 11, 1), T(2027, 1, 31)); eq([r.L], [80], '11月〜翌1月(年またぎ): 11月=PLの50・12月=10・1月=20 → 80'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

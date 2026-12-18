@@ -2521,22 +2521,27 @@ async function loadHqIds_(jwt){
     D.hqIds_=new Set(j.map(r=>r.id)); return D.hqIds_;
   }catch(e){ return null; }
 }
-// 本社の費用の集計: a〜b(日付ms)。戻り値 { F,L,A,E, has, laborFromSummary }
+// 本社の費用の集計: a〜b(日付ms)。戻り値 { F,L,A,E, has, laborUnknown, laborFromSummary }
+// 人件費: 月ごとに「その月のPLの行に人件費(L)があればそれを使い、無ければ本社に割り振った人件費(月別の集計)を足す」(二重にしない)。
+// 割り振りの集計が読めていない(取得前・失敗・本社の店IDが取れない・権限で見えない)ときは 0 とせず laborUnknown=true にする（画面は「確認できません」）。
 function hqAgg_(a,b){
-  const o={ F:0, L:0, A:0, E:0, has:false, laborFromSummary:false };
+  const o={ F:0, L:0, A:0, E:0, has:false, laborUnknown:false, laborFromSummary:false };
+  const lPl={};   // 月→PLの行の人件費
   for(const r of (D.pl||[])){
     if(r.t<a||r.t>b||!isHqName_(r.store)) continue;
-    const k=r.cat||'O'; const v=Number(r.amount)||0;
-    if(k==='F') o.F+=v; else if(k==='L') o.L+=v; else if(k==='A') o.A+=v; else o.E+=v;   // R・Oは経費
+    const k=r.cat||'O'; const v=Number(r.amount)||0; const ym=adYm_(r.t);
+    if(k==='F') o.F+=v; else if(k==='A') o.A+=v; else if(k==='L'){ o.L+=v; lPl[ym]=(lPl[ym]||0)+v; } else o.E+=v;   // R・Oは経費
     o.has=true;
   }
-  if(o.L===0&&D.hqLaborByYm_){   // 本社に割り振った人件費（月ごと・PLの行に人件費が無いときだけ使う＝二重にしない）
-    const d=new Date(a), e=new Date(b);
-    for(let y=d.getFullYear(), m=d.getMonth(); y<e.getFullYear()||(y===e.getFullYear()&&m<=e.getMonth()); m++){
-      if(m>11){ m=0; y++; }
-      const ym=y+'-'+String(m+1).padStart(2,'0'); const v=D.hqLaborByYm_[ym]; if(v){ o.L+=v; o.laborFromSummary=true; o.has=true; }
-      if(y===e.getFullYear()&&m>=e.getMonth()) break;
+  const readable=!!(D.hqLaborByYm_&&D.hqLaborReadable_);
+  const d=new Date(a), e=new Date(b);
+  for(let y=d.getFullYear(), m=d.getMonth(); y<e.getFullYear()||(y===e.getFullYear()&&m<=e.getMonth()); ){
+    const ym=y+'-'+String(m+1).padStart(2,'0');
+    if(!(lPl[ym]>0)){
+      if(!readable) o.laborUnknown=true;
+      else { const v=D.hqLaborByYm_[ym]; if(v>0){ o.L+=v; o.laborFromSummary=true; o.has=true; } }
     }
+    m++; if(m>11){ m=0; y++; }
   }
   return o;
 }
@@ -2565,9 +2570,11 @@ async function fetchPlKd_(force){
     logApiPerf_('kd_pl_monthly_summary:shadow', nowMs_()-t0, true, '');
     try{   // 本社に割り振った人件費(月別)。本社の店IDは stores から取る（取れない/見えないときは何も足さない）
       const hq=await loadHqIds_(jwt); const by={};
-      if(hq&&hq.size) rowsAll.forEach(r=>{ if(hq.has(r.store_id)&&Number(r.labor_total)>0) by[r.year_month]=(by[r.year_month]||0)+Number(r.labor_total); });
+      let seen=0;
+      if(hq&&hq.size) rowsAll.forEach(r=>{ if(hq.has(r.store_id)){ seen++; if(Number(r.labor_total)>0) by[r.year_month]=(by[r.year_month]||0)+Number(r.labor_total); } });
       D.hqLaborByYm_=by;
-    }catch(e){ D.hqLaborByYm_=D.hqLaborByYm_||{}; }
+      D.hqLaborReadable_=!!(hq&&hq.size&&seen>0);   // 本社の行が1つでも見えたときだけ「読めている」(見えない・取れないのに0と出さない)
+    }catch(e){ D.hqLaborReadable_=false; }
     D.plKd=rowsAll.map(r=>({
       store:storeNameById_(r.store_id)||'', ym:r.year_month,
       sales:Number(r.sales||0), costTotal:Number(r.cost_total||0), laborTotal:Number(r.labor_total||0),
@@ -8571,19 +8578,20 @@ function viewPL(){
         <td class="${o1>=0?'pos':'neg'}" style="font-weight:700">${o1<0?'▲'+yen(-o1).slice(1):yen(o1)}</td><td class="${o1>=0?'pos':'neg'}">${orate}</td></tr>`;
       expC.push([nm,Math.round(sales1),Math.round(g1),Math.round(l1),Math.round(a1),Math.round(e1),Math.round(o1),orate]);
     });
-    const hqA=hqAgg_(mS,mE), showHq=!multiActive&&hqA.has;
+    const hqA=hqAgg_(mS,mE), showHq=!multiActive&&(hqA.has||(hqA.laborUnknown&&!!(D.pl&&D.pl.length)));
     h+=`<tr class="total"><td>${showHq?'店の合計（今までと同じ）':'合計'}</td><td>${yen(tS)}</td><td>${yen(tG)}</td><td>${yen(tL)}</td><td>${yen(tA)}</td><td>${yen(tE)}</td>
       <td class="${tO>=0?'pos':'neg'}">${tO<0?'▲'+yen(-tO).slice(1):yen(tO)}</td><td>${tS>0?(tO/tS*100).toFixed(1)+'%':'—'}</td></tr>`;
     if(showHq){
       const hG=-hqA.F, hO=hG-hqA.L-hqA.A-hqA.E;
       const aS=tS, aG=tG+hG, aL=tL+hqA.L, aA=tA+hqA.A, aE=tE+hqA.E, aO=tO+hO;
       const ny=(x)=>x<0?'▲'+yen(-x).slice(1):yen(x);
-      h+=`<tr><td>本社（記録のある分）</td><td>—</td><td>${ny(hG)}</td><td>${yen(hqA.L)}</td><td>${yen(hqA.A)}</td><td>${yen(hqA.E)}</td><td class="neg">${ny(hO)}</td><td class="mut">—</td></tr>
-        <tr class="total"><td>会社全体（本社を引いたあと）</td><td>${yen(aS)}</td><td>${yen(aG)}</td><td>${yen(aL)}</td><td>${yen(aA)}</td><td>${yen(aE)}</td><td class="${aO>=0?'pos':'neg'}">${ny(aO)}</td><td>${aS>0?(aO/aS*100).toFixed(1)+'%':'—'}</td></tr>`;
-      expC.push(['本社（記録のある分）',0,Math.round(hG),Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),Math.round(hO),'—']);
+      const unk=hqA.laborUnknown, UNK='<span class="mut" title="本社に割り振った人件費を読み込めていません（0円ではありません）">確認できません</span>';
+      h+=`<tr><td>本社（記録のある分）</td><td>—</td><td>${ny(hG)}</td><td>${unk?UNK:yen(hqA.L)}</td><td>${yen(hqA.A)}</td><td>${yen(hqA.E)}</td><td class="neg">${unk?UNK:ny(hO)}</td><td class="mut">—</td></tr>
+        <tr class="total"><td>会社全体（本社を引いたあと）${unk?'<div class="mut" style="font-weight:400;font-size:11px">人件費の一部（本社分）を確認できません</div>':''}</td><td>${yen(aS)}</td><td>${yen(aG)}</td><td>${yen(aL)}${unk?'<span class="mut">＋</span>':''}</td><td>${yen(aA)}</td><td>${yen(aE)}</td><td class="${aO>=0?'pos':'neg'}">${ny(aO)}${unk?'<span class="mut" title="本社の人件費を除いた値です">※</span>':''}</td><td>${aS>0?(aO/aS*100).toFixed(1)+'%':'—'}${unk?'<span class="mut">※</span>':''}</td></tr>`;
+      expC.push(['本社（記録のある分）',0,Math.round(hG),unk?'確認できません':Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),Math.round(hO),'—']);
       expC.push(['会社全体（本社を引いたあと）',Math.round(aS),Math.round(aG),Math.round(aL),Math.round(aA),Math.round(aE),Math.round(aO),aS>0?(aO/aS*100).toFixed(1)+'%':'—']);
     }
-    h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費だけ</b>です。<b>家賃・役員報酬は入っていません</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。</div>`:''}</div>`;
+    h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費だけ</b>です。<b>家賃・役員報酬は入っていません</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。${hqA.laborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。※は本社の人件費を除いた値です。</b>':''}</div>`:''}</div>`;
     EXPORT.push({ title:'店舗別損益比較（'+mLabel+'）', headers:['店舗','売上高','粗利','人件費','広告費','経費','営業利益','利益率'], rows:expC });
   }
 
