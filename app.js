@@ -3935,7 +3935,7 @@ function storeSegHtml(){
   const ckOpt=(S.tab==='pl'&&sc.length===allStores().length&&D.ckNames_)?D.ckNames_.filter(n=>sc.indexOf(n)<0):[];   // PL画面だけ、営業中のセントラルキッチンも選べる(平均・順位・他の画面の一覧には入れない・版341)
   const opts=[`<option value="all" ${S.store==='all'?'selected':''}>${esc(allLabel)}</option>`]
     .concat(sc.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`))
-    .concat(ckOpt.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}（費用のみ）</option>`)).join('');
+    .concat(ckOpt.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`)).join('');
   return `<div class="store-pick no-print">
     <span class="sp-lb">🏪 店舗</span>
     <select onchange="App.store(this.value)">${opts}</select>
@@ -8607,7 +8607,7 @@ function viewPL(){
       tS+=sales1;tG+=g1;tL+=l1;tA+=a1;tE+=e1;tO+=o1;
       const orate=sales1>0?(o1/sales1*100).toFixed(1)+'%':'—';
       const isCk=ckX.indexOf(nm)>=0;   // CKは店ごとのPLへ移れない(売上の店ではない)・平均や順位には入れない
-      h+=`<tr class="${isCk?'':'click'}"${isCk?'':` onclick="App.plDrillStore(this.dataset.n)"`} data-n="${esc(nm)}"><td>${isCk?esc(nm)+'<div class="mut" style="font-size:11px">費用のみ（平均・順位には入れません）</div>':shortStoreTd(nm)}</td><td>${yen(sales1)}</td><td>${yen(g1)}</td><td>${yen(l1)}</td><td>${yen(a1)}</td><td>${yen(e1)}</td>
+      h+=`<tr class="${isCk?'':'click'}"${isCk?'':` onclick="App.plDrillStore(this.dataset.n)"`} data-n="${esc(nm)}"><td>${isCk?esc(nm)+'<div class="mut" style="font-size:11px">平均・順位には入れません</div>':shortStoreTd(nm)}</td><td>${yen(sales1)}</td><td>${yen(g1)}</td><td>${yen(l1)}</td><td>${yen(a1)}</td><td>${yen(e1)}</td>
         <td class="${o1>=0?'pos':'neg'}" style="font-weight:700">${o1<0?'▲'+yen(-o1).slice(1):yen(o1)}</td><td class="${o1>=0?'pos':'neg'}">${orate}</td></tr>`;
       expC.push([nm,Math.round(sales1),Math.round(g1),Math.round(l1),Math.round(a1),Math.round(e1),Math.round(o1),orate]);
     });

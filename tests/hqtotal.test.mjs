@@ -52,7 +52,7 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
 // セントラルキッチン(CK)を店の1行として出す・全店の合計に入れる・平均/順位には入れない(版340)
 { eq([/async function loadCkNames_\(jwt\)/.test(src), /location_type=eq\.central_kitchen&is_active=eq\.true/.test(src), /function ckPlStores_\(sc,a,b\)/.test(src)], [true,true,true], 'CK: 営業中のCKの名前を stores から読む');
   eq([/const ckX=\(!selN&&!multiActive\)\?ckPlStores_\(sc,mS,mE\):\[\];/.test(src), /ckX\.forEach\(n=>scopeSet\.add\(n\)\);/.test(src), /const cmpStores=multiActive\?multiStores:sc\.concat\(ckX\);/.test(src)], [true,true,true], 'CK: 全店表示のときだけ上の合計と店舗別の表に入る(店の絞り・複数選択では入れない)');
-  eq([/const isCk=ckX\.indexOf\(nm\)>=0;/.test(src), /費用のみ（平均・順位には入れません）/.test(src), /店の合計（セントラルキッチンを含む・本社を除く）/.test(src)], [true,true,true], 'CK: 行の注記・店ごとのPLへは移れない・合計の見出し');
+  eq([/const isCk=ckX\.indexOf\(nm\)>=0;/.test(src), /<div class="mut" style="font-size:11px">平均・順位には入れません<\/div>/.test(src), /店の合計（セントラルキッチンを含む・本社を除く）/.test(src)], [true,true,true], 'CK: 行の注記・店ごとのPLへは移れない・合計の見出し');
   eq(/D\.ckNames_&&D\.ckNames_\.indexOf\(String\(mapped\)\.trim\(\)\)>=0\)\{ const nm=String\(mapped\)\.trim\(\); return \{ own:nm, parent:nm \}; \}/.test(src), true, 'CK: PLの行の店名を解決できる(営業中のCKだけ)');
 }
 // CKに売上が出たあとも、店の一覧(allStores)・平均・順位には入れない。PLの行か売上の行がある期間は表に出す(版340)
@@ -68,5 +68,5 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   const D3 = { ckNames_: ['セントラルキッチン'] };
   eq([mkS({ store: 'all', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, D3).selStoreName(), mkS({ store: '芝の鳥一代', tab: 'dash' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, {}).selStoreName()],
      [null, 'セントラルキッチン', null, '芝の鳥一代', 'セントラルキッチン'], 'CK: PL画面でだけ選べる・他の画面では全店のまま・営業中でなければ今までどおり');
-  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length&&D\.ckNames_\)\?D\.ckNames_\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), /（費用のみ）<\/option>/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン（費用のみ）」を選択肢に足す'); }
+  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length&&D\.ckNames_\)\?D\.ckNames_\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), !/（費用のみ）/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン」を選択肢に足す(「費用のみ」とは書かない＝売上が出ても表示がうそにならない)'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);
