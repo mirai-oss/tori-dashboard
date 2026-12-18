@@ -39,4 +39,14 @@ eq([/D\.hqLaborReadable_=!!\(hq&&hq\.size&&seen>0\)/.test(src), /unk\?UNK:yen\(h
 { const pl3 = [{ t: T(2026, 11), store: '本部', item: '給与', cat: 'L', amount: 50 }];
   const { hqAgg_ } = mk(pl3, { '2026-11': 400, '2026-12': 10, '2027-01': 20 }); const r = hqAgg_(T(2026, 11, 1), T(2027, 1, 31)); eq([r.L], [80], '11月〜翌1月(年またぎ): 11月=PLの50・12月=10・1月=20 → 80'); }
 eq([/const X='※本社の人件費を除く'/.test(src), /unk\?'確認できません':Math\.round\(hO\)/.test(src), /unk\?\(Math\.round\(aO\)\+X\):Math\.round\(aO\)/.test(src), /unk\?\(Math\.round\(aL\)\+X\)/.test(src)], [true, true, true, true], 'CSVも読めないときは「確認できません」/「※本社の人件費を除く」');
+// 役員報酬（本社の行・区分L・項目「役員報酬」）: 割り振り人件費を消さず、常に足す
+{ const pl4 = [{ t: T(2026, 11), store: 'N-Style 本社', item: '役員報酬', cat: 'L', amount: 1000 }];
+  const { hqAgg_ } = mk(pl4, { '2026-11': 400 }); const r = hqAgg_(T(2026, 11, 1), T(2026, 11, 30)); eq([r.L, r.officer, r.laborFromSummary], [1400, 1000, true], '役員報酬1000＋割り振り400＝1400(割り振りを消さない)'); }
+{ const pl5 = [{ t: T(2026, 11), store: 'N-Style 本社', item: '役員報酬', cat: 'L', amount: 1000 }, { t: T(2026, 11), store: '本部', item: '給与', cat: 'L', amount: 50 }];
+  const { hqAgg_ } = mk(pl5, { '2026-11': 400 }); const r = hqAgg_(T(2026, 11, 1), T(2026, 11, 30)); eq([r.L, r.officer], [1050, 1000], 'PLの人件費50がある月は割り振り400を足さない・役員報酬は別に常に足す'); }
+{ const pl6 = [{ t: T(2026, 11), store: 'N-Style 本社', item: '役員報酬', cat: 'L', amount: 1000 }];
+  const { hqAgg_ } = mk(pl6, null); const r = hqAgg_(T(2026, 11, 1), T(2026, 11, 30)); eq([r.L, r.officer, r.laborUnknown], [1000, 1000, true], '割り振りが読めない月は役員報酬だけ数え・laborUnknownは立つ(「確認できません」)'); }
+{ const pl7 = [{ t: T(2026, 11), store: '芝の鳥一代', item: '役員報酬', cat: 'L', amount: 1000 }];
+  const { hqAgg_ } = mk(pl7, {}); const r = hqAgg_(T(2026, 11, 1), T(2026, 11, 30)); eq([r.officer, r.has], [0, false], '店の行(本社でない)の役員報酬は本社に入れない'); }
+eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'/.test(src)], [true, true], '注記は役員報酬が入っている月だけ「役員報酬（入れた分）」');
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

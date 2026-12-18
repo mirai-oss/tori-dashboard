@@ -2511,6 +2511,7 @@ function adoptKdDaily_(){
 // 入れるもの: 本社あての請求書(PLの行)と、本社に割り振った人件費(kd_pl_monthly_summary の labor_total)。家賃・役員報酬は入っていない。
 // 店ごとの利益は今のまま。「店の合計」と「会社全体（本社を引いたあと）」を並べて出す。
 const HQ_NAMES_=['N-Style 本社','本部'];
+const HQ_OFFICER_ITEM_='役員報酬';   // 本社の行にだけ手入力で入れる（氏名なし・月の合計）。割り振った人件費とは別に、常に足す
 function isHqName_(nm){ return HQ_NAMES_.indexOf(String(nm||'').trim())>=0; }
 async function loadHqIds_(jwt){
   if(D.hqIds_) return D.hqIds_;
@@ -2525,11 +2526,12 @@ async function loadHqIds_(jwt){
 // 人件費: 月ごとに「その月のPLの行に人件費(L)があればそれを使い、無ければ本社に割り振った人件費(月別の集計)を足す」(二重にしない)。
 // 割り振りの集計が読めていない(取得前・失敗・本社の店IDが取れない・権限で見えない)ときは 0 とせず laborUnknown=true にする（画面は「確認できません」）。
 function hqAgg_(a,b){
-  const o={ F:0, L:0, A:0, E:0, has:false, laborUnknown:false, laborFromSummary:false };
+  const o={ F:0, L:0, A:0, E:0, has:false, laborUnknown:false, laborFromSummary:false, officer:0 };
   const lPl={};   // 月→PLの行の人件費
   for(const r of (D.pl||[])){
     if(r.t<a||r.t>b||!isHqName_(r.store)) continue;
     const k=r.cat||'O'; const v=Number(r.amount)||0; const ym=adYm_(r.t);
+    if(k==='L'&&r.item===HQ_OFFICER_ITEM_){ o.L+=v; o.officer+=v; o.has=true; continue; }   // 役員報酬は別に数える（「その月のPLの人件費」の判定には使わない＝割り振りを消さない）
     if(k==='F') o.F+=v; else if(k==='A') o.A+=v; else if(k==='L'){ o.L+=v; lPl[ym]=(lPl[ym]||0)+v; } else o.E+=v;   // R・Oは経費
     o.has=true;
   }
@@ -8592,7 +8594,7 @@ function viewPL(){
       expC.push(['本社（記録のある分）',0,Math.round(hG),unk?'確認できません':Math.round(hqA.L),Math.round(hqA.A),Math.round(hqA.E),unk?'確認できません':Math.round(hO),'—']);
       expC.push(['会社全体（本社を引いたあと）'+(unk?'（人件費の一部＝本社分を確認できません）':''),Math.round(aS),Math.round(aG),unk?(Math.round(aL)+X):Math.round(aL),Math.round(aA),Math.round(aE),unk?(Math.round(aO)+X):Math.round(aO),aS>0?(aO/aS*100).toFixed(1)+'%'+(unk?X:''):'—']);
     }
-    h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費だけ</b>です。<b>家賃・役員報酬は入っていません</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。${hqA.laborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。※は本社の人件費を除いた値です。</b>':''}</div>`:''}</div>`;
+    h+=`</tbody></table></div>${showHq?`<div class="sub" style="padding:6px 12px 10px">本社の費用は、<b>本社あての請求書と、本社に割り振った人件費${hqA.officer>0?'、役員報酬（入れた分）':''}だけ</b>です。<b>${hqA.officer>0?'家賃は入っていません（役員報酬は、入っている月だけです）':'家賃・役員報酬は入っていません'}</b>（あとから足します）。店ごとの利益は今までどおりで、「店の合計」も変わりません。${hqA.laborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。※は本社の人件費を除いた値です。</b>':''}</div>`:''}</div>`;
     EXPORT.push({ title:'店舗別損益比較（'+mLabel+'）', headers:['店舗','売上高','粗利','人件費','広告費','経費','営業利益','利益率'], rows:expC });
   }
 
