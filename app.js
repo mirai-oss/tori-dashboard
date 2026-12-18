@@ -204,6 +204,7 @@ function resolveStoreEx(name){
   const cp=child?parentOfStore(child):null;
   if(child && cp) return { own:child, parent:cp };
   const parent=resolveStore(mapped);
+  if(!parent&&D.ckNames_&&D.ckNames_.indexOf(String(mapped).trim())>=0){ const nm=String(mapped).trim(); return { own:nm, parent:nm }; }   // 営業中のCK(売上の店ではない)。PLの行を店の1行として扱う（版340）
   return parent?{ own:parent, parent }:null;
 }
 const DEMO_ACCOUNTS = [
@@ -2513,6 +2514,23 @@ function adoptKdDaily_(){
 const HQ_NAMES_=['N-Style 本社','本部'];
 const HQ_OFFICER_ITEM_='役員報酬';   // 本社の行にだけ手入力で入れる（氏名なし・月の合計）。割り振った人件費とは別に、常に足す
 function isHqName_(nm){ return HQ_NAMES_.indexOf(String(nm||'').trim())>=0; }
+// セントラルキッチン(CK・場所の種類=central_kitchen・営業中のものだけ)は、売上の行が無くても、PLの行がある期間は
+// 「店舗別 損益比較」に店の1行として出し、全店の合計(上のPLにも)に入れる。平均・ランキングには入れない(2026-12-18・社長決定・版340)。
+async function loadCkNames_(jwt){
+  if(D.ckNames_) return D.ckNames_;
+  try{
+    const res=await fetch(SSO_SUPA_URL+'/rest/v1/stores?select=name&location_type=eq.central_kitchen&is_active=eq.true',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt } });
+    if(!res.ok) return null;
+    const j=await res.json().catch(()=>null); if(!Array.isArray(j)) return null;
+    D.ckNames_=j.map(r=>String(r.name||'').trim()).filter(Boolean); return D.ckNames_;
+  }catch(e){ return null; }
+}
+// 売上の店(sc)に無い営業中のCKで、a〜b(日付ms)にPLの行があるものの名前
+function ckPlStores_(sc,a,b){
+  const names=(D.ckNames_||[]).filter(n=>sc.indexOf(n)<0); if(!names.length) return [];
+  const has={}; for(const r of (D.pl||[])){ if(r.t>=a&&r.t<=b&&names.indexOf(String(r.store||'').trim())>=0) has[String(r.store).trim()]=1; }
+  return names.filter(n=>has[n]);
+}
 async function loadHqIds_(jwt){
   if(D.hqIds_) return D.hqIds_;
   try{
@@ -2570,6 +2588,7 @@ async function fetchPlKd_(force){
       offset+=page.length;
     }
     logApiPerf_('kd_pl_monthly_summary:shadow', nowMs_()-t0, true, '');
+    try{ await loadCkNames_(jwt); }catch(e){}
     try{   // 本社に割り振った人件費(月別)。本社の店IDは stores から取る（取れない/見えないときは何も足さない）
       const hq=await loadHqIds_(jwt); const by={};
       let seen=0;
@@ -8288,6 +8307,8 @@ function viewPL(){
   }
   // W3②（2026-09-06）: PL新旧突合パネル用。月次表示のときだけ、表示中の年月とD.plSummaryFastの
   // 対象年月が一致するかを見る（過去月表示中に誤って別月と比較しないよう厳密一致にする）。
+  const ckX=(!selN&&!multiActive)?ckPlStores_(sc,mS,mE):[];   // 営業中のCKでPLの行があるもの→全店の合計と店舗別の表に入れる
+  ckX.forEach(n=>scopeSet.add(n));
   const curMonthYm_=(P==='month')?(()=>{ const m0=plMonthDate(); return m0.getFullYear()+'-'+String(m0.getMonth()+1).padStart(2,'0'); })():null;
   const isAll=!selN&&!multiActive&&sc.length===allStores().length;
   const scopeLabel=multiActive
@@ -8560,7 +8581,7 @@ function viewPL(){
 
   // ---- 店舗別PL比較（全店/合算表示・複数店舗の個別選択のときのみ） ----
   if(!selN&&sc.length>1){
-    const cmpStores=multiActive?multiStores:sc;
+    const cmpStores=multiActive?multiStores:sc.concat(ckX);
     h+=`<div class="panel"><div class="panel-head"><div><h3>店舗別 損益比較（${mLabel}）</h3><div class="sub">行クリックで店舗のPLへ ／ 共通経費（店舗名空欄）は含みません${multiActive?'／選択中の'+cmpStores.length+'店舗のみ表示':''}</div></div></div>
     <div class="scroll-x"><table class="tbl"><thead><tr><th>店舗</th><th>売上高</th><th>粗利</th><th>人件費</th><th>広告費</th><th>家賃・他経費</th><th>営業利益</th><th>利益率</th></tr></thead><tbody>`;
     const expC=[]; let tS=0,tG=0,tL=0,tA=0,tE=0,tO=0;
@@ -8576,12 +8597,13 @@ function viewPL(){
       const o1=g1-l1-a1-e1;
       tS+=sales1;tG+=g1;tL+=l1;tA+=a1;tE+=e1;tO+=o1;
       const orate=sales1>0?(o1/sales1*100).toFixed(1)+'%':'—';
-      h+=`<tr class="click" onclick="App.plDrillStore(this.dataset.n)" data-n="${esc(nm)}"><td>${shortStoreTd(nm)}</td><td>${yen(sales1)}</td><td>${yen(g1)}</td><td>${yen(l1)}</td><td>${yen(a1)}</td><td>${yen(e1)}</td>
+      const isCk=ckX.indexOf(nm)>=0;   // CKは店ごとのPLへ移れない(売上の店ではない)・平均や順位には入れない
+      h+=`<tr class="${isCk?'':'click'}"${isCk?'':` onclick="App.plDrillStore(this.dataset.n)"`} data-n="${esc(nm)}"><td>${isCk?esc(nm)+'<div class="mut" style="font-size:11px">費用のみ（平均・順位には入れません）</div>':shortStoreTd(nm)}</td><td>${yen(sales1)}</td><td>${yen(g1)}</td><td>${yen(l1)}</td><td>${yen(a1)}</td><td>${yen(e1)}</td>
         <td class="${o1>=0?'pos':'neg'}" style="font-weight:700">${o1<0?'▲'+yen(-o1).slice(1):yen(o1)}</td><td class="${o1>=0?'pos':'neg'}">${orate}</td></tr>`;
       expC.push([nm,Math.round(sales1),Math.round(g1),Math.round(l1),Math.round(a1),Math.round(e1),Math.round(o1),orate]);
     });
     const hqA=hqAgg_(mS,mE), showHq=!multiActive&&(hqA.has||(hqA.laborUnknown&&!!(D.pl&&D.pl.length)));
-    h+=`<tr class="total"><td>${showHq?'店の合計（今までと同じ）':'合計'}</td><td>${yen(tS)}</td><td>${yen(tG)}</td><td>${yen(tL)}</td><td>${yen(tA)}</td><td>${yen(tE)}</td>
+    h+=`<tr class="total"><td>${showHq?(ckX.length?'店の合計（セントラルキッチンを含む・本社を除く）':'店の合計（今までと同じ）'):'合計'}</td><td>${yen(tS)}</td><td>${yen(tG)}</td><td>${yen(tL)}</td><td>${yen(tA)}</td><td>${yen(tE)}</td>
       <td class="${tO>=0?'pos':'neg'}">${tO<0?'▲'+yen(-tO).slice(1):yen(tO)}</td><td>${tS>0?(tO/tS*100).toFixed(1)+'%':'—'}</td></tr>`;
     if(showHq){
       const hG=-hqA.F, hO=hG-hqA.L-hqA.A-hqA.E;

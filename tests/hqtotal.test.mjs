@@ -49,4 +49,11 @@ eq([/const X='※本社の人件費を除く'/.test(src), /unk\?'確認できま
 { const pl7 = [{ t: T(2026, 11), store: '芝の鳥一代', item: '役員報酬', cat: 'L', amount: 1000 }];
   const { hqAgg_ } = mk(pl7, {}); const r = hqAgg_(T(2026, 11, 1), T(2026, 11, 30)); eq([r.officer, r.has], [0, false], '店の行(本社でない)の役員報酬は本社に入れない'); }
 eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'/.test(src)], [true, true], '注記は役員報酬が入っている月だけ「役員報酬（入れた分）」');
+// セントラルキッチン(CK)を店の1行として出す・全店の合計に入れる・平均/順位には入れない(版340)
+{ eq([/async function loadCkNames_\(jwt\)/.test(src), /location_type=eq\.central_kitchen&is_active=eq\.true/.test(src), /function ckPlStores_\(sc,a,b\)/.test(src)], [true,true,true], 'CK: 営業中のCKの名前を stores から読む');
+  eq([/const ckX=\(!selN&&!multiActive\)\?ckPlStores_\(sc,mS,mE\):\[\];/.test(src), /ckX\.forEach\(n=>scopeSet\.add\(n\)\);/.test(src), /const cmpStores=multiActive\?multiStores:sc\.concat\(ckX\);/.test(src)], [true,true,true], 'CK: 全店表示のときだけ上の合計と店舗別の表に入る(店の絞り・複数選択では入れない)');
+  eq([/const isCk=ckX\.indexOf\(nm\)>=0;/.test(src), /費用のみ（平均・順位には入れません）/.test(src), /店の合計（セントラルキッチンを含む・本社を除く）/.test(src)], [true,true,true], 'CK: 行の注記・店ごとのPLへは移れない・合計の見出し');
+  eq(/D\.ckNames_&&D\.ckNames_\.indexOf\(String\(mapped\)\.trim\(\)\)>=0\)\{ const nm=String\(mapped\)\.trim\(\); return \{ own:nm, parent:nm \}; \}/.test(src), true, 'CK: PLの行の店名を解決できる(営業中のCKだけ)');
+  const ck = new Function('ctx', `with(ctx){ ${src.slice(src.indexOf('function ckPlStores_'), src.indexOf('const HQ_NAMES_') > 0 ? src.indexOf('function ckPlStores_') + 400 : 0).split('\n}\n')[0]}\n}; return ckPlStores_; }`)({ D: { ckNames_: ['セントラルキッチン'], pl: [{ t: T(2026, 12), store: 'セントラルキッチン' }, { t: T(2026, 10), store: 'セントラルキッチン' }] } });
+  eq([ck([], T(2026, 12, 1), T(2026, 12, 31)), ck([], T(2026, 11, 1), T(2026, 11, 30)), ck(['セントラルキッチン'], T(2026, 12, 1), T(2026, 12, 31))], [['セントラルキッチン'], [], []], 'CK: PLの行がある期間だけ出す・売上の店に既にあれば二重にしない'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);
