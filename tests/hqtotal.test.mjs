@@ -64,9 +64,17 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   const D2 = { ckNames_: [], pl: [], daily: D1.daily }; eq(mkA(D2).allStores(), ['芝の鳥一代', 'セントラルキッチン', '鳥一代 新橋'], '営業中でないCK(名前なし)は今までどおり'); }
 // セントラルキッチンをPL画面の店舗プルダウンで選べる・他の画面では選ばれない扱い(版341)
 { const grab = (fn) => { const i = src.indexOf('function ' + fn); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
-  const mkS = (S, D) => new Function('ctx', `with(ctx){ ${grab('selStoreName')}\n return { selStoreName }; }`)({ S, D });
+  const mkS = (S, D) => new Function('ctx', `with(ctx){ const HQ_LABEL_='本社';\n ${grab('plOnlyStoreNames_')}\n${grab('selStoreName')}\n return { selStoreName }; }`)({ S, D });
   const D3 = { ckNames_: ['セントラルキッチン'] };
   eq([mkS({ store: 'all', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, D3).selStoreName(), mkS({ store: '芝の鳥一代', tab: 'dash' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, {}).selStoreName()],
      [null, 'セントラルキッチン', null, '芝の鳥一代', 'セントラルキッチン'], 'CK: PL画面でだけ選べる・他の画面では全店のまま・営業中でなければ今までどおり');
-  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length&&D\.ckNames_\)\?D\.ckNames_\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), !/（費用のみ）/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン」を選択肢に足す(「費用のみ」とは書かない＝売上が出ても表示がうそにならない)'); }
+  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), !/（費用のみ）/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン」を選択肢に足す(「費用のみ」とは書かない＝売上が出ても表示がうそにならない)'); }
+// 本社をPL画面の店舗プルダウンで選べる・本社と本部を1つにまとめ、割り振った人件費を内訳の1行として足す(版343)
+{ eq([/const HQ_LABEL_='本社';/.test(src), /function plOnlyStoreNames_\(\)\{ return \[HQ_LABEL_\]\.concat\(D\.ckNames_\|\|\[\]\); \}/.test(src), /if\(isHqName_\(name\)\) return \{ own:HQ_LABEL_, parent:HQ_LABEL_ \};/.test(src)], [true, true, true], '本社: 名前の定義・本社と本部を1つの「本社」に解決する');
+  eq([/scopeSet\.has\(HQ_LABEL_\)\)\{/.test(src), /本社に割り振った人件費（給与の振り分け）/.test(src), /return \{ byCat, catTotal, total, common, unmatched, bySub, hqLaborUnknown \};/.test(src)], [true, true, true], '本社: 本社を選んだときだけ割り振りの人件費を内訳に足す・読めないときは印');
+  eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src)], [true], '本社: PL画面・全店権限の人だけプルダウンに「本社」を足す');
+  eq([/本社＝「N-Style 本社」と「本部」の行をまとめた表示です/.test(src)], [true], '本社: 注記');
+  const { hqAgg_ } = mk([{ t: T(2026, 11), store: '本部', item: '通信費', cat: 'O', amount: 11000 }, { t: T(2026, 11), store: 'N-Style 本社', item: '役員報酬', cat: 'L', amount: 1380000 }], { '2026-11': 358480, '2026-12': 400000 });
+  const r = hqAgg_(T(2026, 11, 1), T(2026, 12, 31));
+  eq([r.allocL, r.L, r.officer], [758480, 2138480, 1380000], '本社: 割り振りの人件費(allocL)は役員報酬と別に数える(11月358480+12月400000)'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);
