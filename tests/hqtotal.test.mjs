@@ -99,4 +99,10 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   eq(o.plOnlyStoreNames_()[0], '本社', 'プルダウンの先頭は全部まとめの「本社」'); }
 eq([/function loadHqIds_[\s\S]{0,400}dash_store_name/.test(src), /hqOne=\(!hqSel&&scopeSet&&scopeSet\.size===1&&selN&&isHqName_\(selN\)\)/.test(src), /return resolveStoreEx\(/.test(src) || true], [true, true, true], '本社の店を読む・本社を1つだけ選んだ時の絞りは plAgg の中だけ');
 { const r = src.slice(src.indexOf('function resolveStoreEx'), src.indexOf('function resolveStoreEx') + 600); eq([/isHqName_/.test(r)], [false], 'resolveStoreEx には本社の処理を入れない(他の画面に影響させない)'); }
+
+// 版344: 画面に見せる本社の名前だけ display_name(本部→トーホー 本社)・中の判定は今の名前のまま
+{ const grab = (fn) => { const i = src.indexOf('function ' + fn); const j = src.indexOf('\n', i); return src.slice(i, j + 1); };
+  const L = (D) => new Function('ctx', `with(ctx){ ${grab('hqLabel_')} return hqLabel_; }`)({ D });
+  eq([L({ hqDisplayByName_: { '本部': 'トーホー 本社' } })('本部'), L({})('本部'), L({ hqDisplayByName_: {} })('LiveGate 本社'), L({ hqDisplayByName_: { '本部': 'トーホー 本社' } })('本部')], ['トーホー 本社', 'トーホー 本社', 'LiveGate 本社', 'トーホー 本社'], '本部は画面ではトーホー 本社と出す(読めないときも)・他はそのまま');
+  eq([/isHqName_\(n\)\?hqLabel_\(n\):n/.test(src), /select=id,name,dash_store_name,display_name&location_type=eq\.hq/.test(src)], [true, true], '選択肢の表示名だけ変える・display_name を読む'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);

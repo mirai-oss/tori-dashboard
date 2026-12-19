@@ -2521,6 +2521,7 @@ const HQ_NAMES_=['N-Style 本社','本部'];
 const HQ_OFFICER_ITEM_='役員報酬';   // 本社の行にだけ手入力で入れる（氏名なし・月の合計）。割り振った人件費とは別に、常に足す
 function isHqName_(nm){ const n=String(nm||'').trim(); return HQ_NAMES_.indexOf(n)>=0||!!(D.hqNames_&&D.hqNames_.indexOf(n)>=0); }   // 版344: 店のデータ(location_type='hq')から読んだ名前も本社として扱う(会社ごとの本社が増えても直さない)。読めないときは上の固定の2つ
 // 版344: PL画面の「本社」プルダウンに、本社を1つずつ(N-Style 本社・本部＝トーホー・LiveGate 本社…)も出す。PLに行がある本社だけ・本社が2つ以上あるとき。
+function hqLabel_(n){ const k=String(n||'').trim(); return (D.hqDisplayByName_&&D.hqDisplayByName_[k])||(k==='本部'?'トーホー 本社':k); }   // 画面に見せる名前だけ(本部＝トーホーの本社)。中の判定・集計は今の名前のまま
 function hqEachNames_(){
   const nm=[]; const seen={};
   for(const n of HQ_NAMES_.concat(D.hqNames_||[])){ if(n&&!seen[n]){ seen[n]=1; nm.push(n); } }
@@ -2552,10 +2553,10 @@ function ckPlStores_(sc,a,b){
 async function loadHqIds_(jwt){
   if(D.hqIds_) return D.hqIds_;
   try{
-    const res=await fetch(SSO_SUPA_URL+'/rest/v1/stores?select=id,name,dash_store_name&location_type=eq.hq',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt } });
+    const res=await fetch(SSO_SUPA_URL+'/rest/v1/stores?select=id,name,dash_store_name,display_name&location_type=eq.hq',{ headers:{ apikey:SSO_SUPA_KEY, Authorization:'Bearer '+jwt } });
     if(!res.ok) return null;
     const j=await res.json().catch(()=>null); if(!Array.isArray(j)) return null;
-    D.hqIds_=new Set(j.map(r=>r.id)); D.hqNameById_={}; j.forEach(r=>{ D.hqNameById_[r.id]=String(r.dash_store_name||r.name||'').trim(); }); D.hqNames_=Object.values(D.hqNameById_).filter(Boolean); return D.hqIds_;
+    D.hqIds_=new Set(j.map(r=>r.id)); D.hqNameById_={}; j.forEach(r=>{ D.hqNameById_[r.id]=String(r.dash_store_name||r.name||'').trim(); }); D.hqNames_=Object.values(D.hqNameById_).filter(Boolean); D.hqDisplayByName_={}; j.forEach(r=>{ const k=String(r.dash_store_name||r.name||'').trim(); const dn=String(r.display_name||'').trim(); if(k&&dn&&dn!==k) D.hqDisplayByName_[k]=dn; }); return D.hqIds_;
   }catch(e){ return null; }
 }
 // 本社の費用の集計: a〜b(日付ms)。戻り値 { F,L,A,E, has, laborUnknown, laborFromSummary }
@@ -3947,7 +3948,7 @@ function storeSegHtml(){
   const ckOpt=(S.tab==='pl'&&sc.length===allStores().length)?plOnlyStoreNames_().filter(n=>sc.indexOf(n)<0):[];   // PL画面だけ、営業中のセントラルキッチンも選べる(平均・順位・他の画面の一覧には入れない・版341)
   const opts=[`<option value="all" ${S.store==='all'?'selected':''}>${esc(allLabel)}</option>`]
     .concat(sc.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`))
-    .concat(ckOpt.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(n)}</option>`)).join('');
+    .concat(ckOpt.map(n=>`<option value="${esc(n)}" ${S.store===n?'selected':''}>${esc(isHqName_(n)?hqLabel_(n):n)}</option>`)).join('');
   return `<div class="store-pick no-print">
     <span class="sp-lb">🏪 店舗</span>
     <select onchange="App.store(this.value)">${opts}</select>
@@ -8387,8 +8388,8 @@ function viewPL(){
       ? `<div class="store-pick no-print"><span class="sp-lb">🏪 店舗（個別選択）</span><button class="icon-btn" onclick="App.openPlStorePick()">${multiStores.length}店舗を選択中・変更</button><button class="icon-btn" onclick="App.clearPlStorePick()">選択解除</button></div>`
       : storeSegHtml()+`<div class="store-pick no-print"><button class="icon-btn" onclick="App.openPlStorePick()">🏪 複数店舗を選んで合算</button></div>`);
   h+=plMissingAlertHtml_(monthMissingAlerts_, '前々月・前月とも計上のあった費目が、今月は¥0になっています');
-  if(selN===HQ_LABEL_&&!multiActive) h+=`<div class="note-box">本社＝${esc(hqEachNames_().length?hqEachNames_().join('」「'):'N-Style 本社」「本部')}の行をまとめた表示です（家賃・役員報酬・請求書・本社に割り振った人件費など）。平均・順位には入れません。${exCur.hqLaborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。</b>':''}</div>`;
-  if(selN&&selN!==HQ_LABEL_&&isHqName_(selN)&&!multiActive) h+=`<div class="note-box">${esc(selN)}＝この本社だけの表示です（家賃・役員報酬・請求書・この本社に割り振った人件費など）。平均・順位には入れません。${exCur.hqLaborUnknown?'<br><b>この本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。</b>':''}</div>`;
+  if(selN===HQ_LABEL_&&!multiActive) h+=`<div class="note-box">本社＝${esc(hqEachNames_().length?hqEachNames_().map(hqLabel_).join('」「'):'N-Style 本社」「トーホー 本社')}の行をまとめた表示です（家賃・役員報酬・請求書・本社に割り振った人件費など）。平均・順位には入れません。${exCur.hqLaborUnknown?'<br><b>本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。</b>':''}</div>`;
+  if(selN&&selN!==HQ_LABEL_&&isHqName_(selN)&&!multiActive) h+=`<div class="note-box">${esc(hqLabel_(selN))}＝この本社だけの表示です（家賃・役員報酬・請求書・この本社に割り振った人件費など）。平均・順位には入れません。${exCur.hqLaborUnknown?'<br><b>この本社に割り振った人件費は、いま読み込めていないため入っていません（0円ではありません）。</b>':''}</div>`;
   if(P==='month'&&selN&&!multiActive) h+=adExcludeToggleHtml_(selN, curMonthYm_, D.pl.some(r=>String(r.store).trim()===selN && r.item==='媒体販促費（自動）' && r.t>=mS && r.t<=mE), adAgg(scopeSet,mS,mE).ad>0);
   // 2026-08-22追加: 売上/原価/人件費(stat())とDB_PL手入力経費(plAgg())の両方がBQトグルの対象
   if(isAdminRole()&&S.useBqDaily) h+=`<div class="mut" style="font-size:11px;margin:2px 0 8px">🧪 データ元: BigQuery（推移分析タブのトグルで切替）${D.plBqLoading?' ・PL読込中…':''}${D.plBqErr?` ・PL取得エラー: ${esc(D.plBqErr)}`:''}${D.loanBqLoading?' ・返済元金読込中…':''}${D.loanBqErr?` ・返済元金取得エラー: ${esc(D.loanBqErr)}`:''}</div>`;
