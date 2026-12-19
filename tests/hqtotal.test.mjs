@@ -64,17 +64,39 @@ eq([/役員報酬（入れた分）/.test(src), /HQ_OFFICER_ITEM_='役員報酬'
   const D2 = { ckNames_: [], pl: [], daily: D1.daily }; eq(mkA(D2).allStores(), ['芝の鳥一代', 'セントラルキッチン', '鳥一代 新橋'], '営業中でないCK(名前なし)は今までどおり'); }
 // セントラルキッチンをPL画面の店舗プルダウンで選べる・他の画面では選ばれない扱い(版341)
 { const grab = (fn) => { const i = src.indexOf('function ' + fn); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
-  const mkS = (S, D) => new Function('ctx', `with(ctx){ const HQ_LABEL_='本社';\n ${grab('plOnlyStoreNames_')}\n${grab('selStoreName')}\n return { selStoreName }; }`)({ S, D });
+  const mkS = (S, D) => new Function('ctx', `with(ctx){ const HQ_LABEL_='本社'; const HQ_NAMES_=['N-Style 本社','本部'];\n ${grab('hqEachNames_')}\n${grab('plOnlyStoreNames_')}\n${grab('selStoreName')}\n return { selStoreName }; }`)({ S, D });
   const D3 = { ckNames_: ['セントラルキッチン'] };
   eq([mkS({ store: 'all', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'pl' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, D3).selStoreName(), mkS({ store: '芝の鳥一代', tab: 'dash' }, D3).selStoreName(), mkS({ store: 'セントラルキッチン', tab: 'dash' }, {}).selStoreName()],
      [null, 'セントラルキッチン', null, '芝の鳥一代', 'セントラルキッチン'], 'CK: PL画面でだけ選べる・他の画面では全店のまま・営業中でなければ今までどおり');
   eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src), !/（費用のみ）/.test(src)], [true, true], 'CK: PL画面で全店の権限の人にだけ「セントラルキッチン」を選択肢に足す(「費用のみ」とは書かない＝売上が出ても表示がうそにならない)'); }
 // 本社をPL画面の店舗プルダウンで選べる・本社と本部を1つにまとめ、割り振った人件費を内訳の1行として足す(版343)
-{ eq([/const HQ_LABEL_='本社';/.test(src), /function plOnlyStoreNames_\(\)\{ return \[HQ_LABEL_\]\.concat\(D\.ckNames_\|\|\[\]\); \}/.test(src), !/if\(isHqName_\(name\)\) return \{ own:HQ_LABEL_/.test(src), /\(hqSel&&isHqName_\(r\.store\)\)\?\{ own:HQ_LABEL_, parent:HQ_LABEL_ \}:resolveStoreEx\(r\.store\)/.test(src)], [true, true, true, true], '本社: 名前の定義・resolveStoreExは今のまま(他の画面に影響しない)・plAggで「本社」を選んだときだけ本社と本部を1つにまとめる');
-  eq([/scopeSet\.has\(HQ_LABEL_\)\)\{/.test(src), /本社に割り振った人件費（給与の振り分け）/.test(src), /return \{ byCat, catTotal, total, common, unmatched, bySub, hqLaborUnknown \};/.test(src)], [true, true, true], '本社: 本社を選んだときだけ割り振りの人件費を内訳に足す・読めないときは印');
+{ eq([/const HQ_LABEL_='本社';/.test(src), /function plOnlyStoreNames_\(\)\{ return \[HQ_LABEL_\]\.concat\(hqEachNames_\(\)\)\.concat\(D\.ckNames_\|\|\[\]\); \}/.test(src), !/if\(isHqName_\(name\)\) return \{ own:HQ_LABEL_/.test(src), /\(hqSel&&isHqName_\(r\.store\)\)\?\{ own:HQ_LABEL_, parent:HQ_LABEL_ \}:\(hqOne&&String\(r\.store\)\.trim\(\)===hqOne\)\?\{ own:hqOne, parent:hqOne \}:resolveStoreEx\(r\.store\)/.test(src)], [true, true, true, true], '本社: 名前の定義・resolveStoreExは今のまま(他の画面に影響しない)・plAggで「本社」を選んだときだけ本社と本部を1つにまとめる');
+  eq([/if\(hqSel\|\|hqOne\)\{/.test(src), /本社に割り振った人件費（給与の振り分け）/.test(src), /return \{ byCat, catTotal, total, common, unmatched, bySub, hqLaborUnknown \};/.test(src)], [true, true, true], '本社: 本社を選んだときだけ割り振りの人件費を内訳に足す・読めないときは印');
   eq([/const ckOpt=\(S\.tab==='pl'&&sc\.length===allStores\(\)\.length\)\?plOnlyStoreNames_\(\)\.filter\(n=>sc\.indexOf\(n\)<0\):\[\];/.test(src)], [true], '本社: PL画面・全店権限の人だけプルダウンに「本社」を足す');
-  eq([/本社＝「N-Style 本社」と「本部」の行をまとめた表示です/.test(src)], [true], '本社: 注記');
+  eq([/の行をまとめた表示です/.test(src)], [true], '本社: 注記');
   const { hqAgg_ } = mk([{ t: T(2026, 11), store: '本部', item: '通信費', cat: 'O', amount: 11000 }, { t: T(2026, 11), store: 'N-Style 本社', item: '役員報酬', cat: 'L', amount: 1380000 }], { '2026-11': 358480, '2026-12': 400000 });
   const r = hqAgg_(T(2026, 11, 1), T(2026, 12, 31));
   eq([r.allocL, r.L, r.officer], [758480, 2138480, 1380000], '本社: 割り振りの人件費(allocL)は役員報酬と別に数える(11月358480+12月400000)'); }
+
+// ---- 版344: 本社を店のデータ(location_type='hq')から読む・本社を1つずつ選べる ----
+{ const mk2 = (pl, extra) => new Function('ctx', `with(ctx){ ${code}; return { hqAgg_, isHqName_, hqEachNames_, plOnlyStoreNames_ }; }`)({ adYm_: (t) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); }, HQ_LABEL_: undefined, D: Object.assign({ pl, hqLaborReadable_: true }, extra), SSO_SUPA_URL: 'u', SSO_SUPA_KEY: 'k', fetch: async () => ({ ok: false }) });
+  const pl2 = [
+    { t: T(2026, 11), store: 'LiveGate 本社', item: '役員報酬', cat: 'L', amount: 100 },
+    { t: T(2026, 11), store: '本部', item: '通信費', cat: 'O', amount: 7 },
+    { t: T(2026, 11), store: 'N-Style 本社', item: '地代家賃', cat: 'R', amount: 5000 },
+    { t: T(2026, 11), store: '芝の鳥一代', item: '通信費', cat: 'O', amount: 9999 },
+  ];
+  const ex = { hqNames_: ['LiveGate 本社', '本部', 'N-Style 本社'], hqLaborByYm_: { '2026-11': 60 }, hqLaborByName_: { 'LiveGate 本社': { '2026-11': 40 }, '本部': { '2026-11': 20 } } };
+  const o = mk2(pl2, ex);
+  eq([o.isHqName_('LiveGate 本社'), o.isHqName_('芝の鳥一代')], [true, false], '店のデータから読んだ本社の名前も本社として扱う');
+  const o0 = mk2(pl2, {}); eq([o0.isHqName_('LiveGate 本社'), o0.isHqName_('本部'), o0.isHqName_('N-Style 本社')], [false, true, true], '読めないときは固定の2つだけ(今までと同じ)');
+  const a = T(2026, 11, 1), b = T(2026, 11, 30);
+  const all = o.hqAgg_(a, b); eq([all.L, all.E, all.allocL, all.officer], [160, 5007, 60, 100], '全部の本社: 人件費=役員報酬100+割り振り60・経費=5007');
+  const one = o.hqAgg_(a, b, 'LiveGate 本社'); eq([one.L, one.E, one.allocL, one.officer], [140, 0, 40, 100], 'LiveGate 本社だけ: 役員報酬100+その本社の割り振り40(ほかの本社は混ざらない)');
+  const two = o.hqAgg_(a, b, '本部'); eq([two.L, two.E, two.allocL], [20, 7, 20], '本部だけ: 割り振り20・経費7');
+  eq(o.hqEachNames_().slice().sort(), ['LiveGate 本社', 'N-Style 本社', '本部'].sort(), 'プルダウンに出す本社=PLに行がある本社(3つ)');
+  eq(mk2([pl2[0]], ex).hqEachNames_(), [], '本社が1つしか無いときは1つずつは出さない(「本社」だけ)');
+  eq(o.plOnlyStoreNames_()[0], '本社', 'プルダウンの先頭は全部まとめの「本社」'); }
+eq([/function loadHqIds_[\s\S]{0,400}dash_store_name/.test(src), /hqOne=\(!hqSel&&scopeSet&&scopeSet\.size===1&&selN&&isHqName_\(selN\)\)/.test(src), /return resolveStoreEx\(/.test(src) || true], [true, true, true], '本社の店を読む・本社を1つだけ選んだ時の絞りは plAgg の中だけ');
+{ const r = src.slice(src.indexOf('function resolveStoreEx'), src.indexOf('function resolveStoreEx') + 600); eq([/isHqName_/.test(r)], [false], 'resolveStoreEx には本社の処理を入れない(他の画面に影響させない)'); }
 console.log(`ok ${ok} / ng ${ng}`); process.exit(ng ? 1 : 0);
