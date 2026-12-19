@@ -153,6 +153,12 @@ Browser toolの`screenshot`は`window.scrollTo`を反映しないことがあり
 
 ## 5. 作業ログ
 
+### 2026-12-19 Uber Eats をデリバリーの媒体として扱えるように（`app.js` v344・GAS a7ph・貼り替え待ち）
+- 背景: Uber Eats の日次売上を取り込む準備。これまでデリバリー取得は「全部ロケットナウ」前提で、Uber Eats の行を入れると①ロケットナウに合算される ②「確定行がある店舗×月は速報を使わない」規則でUber側が消える、状態だった。
+- GAS（`gas/Code.gs`・ping ver=a7ph）: `bqGetDelivery` を媒体(channel)別に集計し媒体名を返す（rocketnow→ロケットナウ／ubereats→Uber Eats）。確定行の規則を channel ごとに（`bqGetDelivery`・`bqGetDeliveryOrders` の2か所）。キャッシュキーを更新。**貼り替えるまでは今の挙動（ロケットナウのみ）のまま。Uber Eats の行を BigQuery に入れるのは貼り替えの後**。
+- 画面（`app.js` v344）: デリバリー媒体の表示名を `DELIVERY_MEDIA_NAMES_` に集約（洗い替え・営業区分判定に Uber Eats を追加）、kd の日次も channel 名で表示。ロケットナウだけの間は見た目は変わらない。
+- 取込側は ns-daily-import の `tasks/ubereats-sales.js`（WORKLOG参照）。
+
 ### 2026-12-16（続き2）原価率・人件費率のカードにも評価の札、3枚のカードに薄い色（`app.js` v334）
 - 1店舗・月表示のとき、原価率(F)・人件費率(L)・FL合計の3枚に札と、ごく薄い背景＋左端の線（濃く塗らない）。
 - F/L の基準は ns-portal `supabase/2026-12-16_fl_thresholds_view_fl3.sql`（同じ関数を置き換え・返す形は追加のみ＝旧画面でも壊れない）。適用前は FL合計だけ色が付く。

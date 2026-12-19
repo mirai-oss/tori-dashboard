@@ -597,6 +597,7 @@ function ingestMedia(rows){
 // 追加合流させる。ingestMedia()と違い「上書き」ではなく「追記」（デリバリー売上は既存の媒体別DB/
 // stg_mediaとは別経路で管理されるBQテーブル由来のため、両方を消さずに合わせて表示する必要がある）。
 // 呼ぶたびに前回分のデリバリー行だけを除いてから追加し直す（媒体名'ロケットナウ'で識別・重複防止）。
+const DELIVERY_MEDIA_NAMES_=new Set(['ロケットナウ','Uber Eats']);   // デリバリー媒体の表示名（GASのchName／kd_delivery_daily.channelと同じ。媒体が増えたらここへ足す）
 function ingestDeliveryMedia(rows){
   if(!Array.isArray(rows)||rows.length<2) return false;
   const hi=findHeader(rows,['店舗','媒体']);
@@ -610,7 +611,7 @@ function ingestDeliveryMedia(rows){
     if(!st||!t) continue;
     recs.push({ store:st, t, media:String(c[iM]||'').trim(), guests:num(c[iG]), groups:num(c[iGrp]), net:num(c[iN])/FL_DELIVERY_TAX_DIVISOR_ });   // 取込は税込(8%)のため、ここで税抜に換算（2026-11-11ユーザー指示：デリバリー売上は税抜で表示・集計）
   }
-  D.media=D.media.filter(r=>r.media!=='ロケットナウ').concat(recs);
+  D.media=D.media.filter(r=>!DELIVERY_MEDIA_NAMES_.has(r.media)).concat(recs);   // 2026-12-19: Uber Eats追加。ロケットナウだけでなくデリバリー媒体を全部洗い替える
   D.diag['delivery']='OK '+recs.length+'件';
   return true;
 }
@@ -1473,7 +1474,7 @@ function mediaClassOf(media){
     // 2026-09-14追加: デリバリー（ロケットナウ等）は独自の営業区分「デリバリー」として扱う
     // （指示書_デリバリー売上取込_担当別。明細分析のランチ/ディナー判定＝POS時刻ベースの
     // 別ロジックには一切影響しない・こちらは媒体名ベースの判定のみ）。
-    out.seg=/デリバリ|ロケットナウ|出前/i.test(s)?'デリバリー':(/ランチ|昼/i.test(s)?'ランチ':'ディナー');
+    out.seg=/デリバリ|ロケットナウ|Uber\s?Eats|ウーバー|出前/i.test(s)?'デリバリー':(/ランチ|昼/i.test(s)?'ランチ':'ディナー');
   }
   return out;
 }
@@ -2884,7 +2885,7 @@ async function fetchKdEntries_(){
         const dv=await dashSummaryPaged_('delivery_daily',24);
         if(!dv) D.diag['delivery']='kd取得に失敗';
         if(dv){
-          const dsh=[['店舗名','営業日','媒体名','客数','客組数','純売上']].concat(dv.map(r=>[storeNameById_(r.store_id)||'', String(r.biz_date||'').slice(0,10).replace(/-/g,'/'), 'ロケットナウ', Number(r.orders||0), Number(r.orders||0), Number(r.net_sales||0)]).filter(x=>x[0]));
+          const dsh=[['店舗名','営業日','媒体名','客数','客組数','純売上']].concat(dv.map(r=>[storeNameById_(r.store_id)||'', String(r.biz_date||'').slice(0,10).replace(/-/g,'/'), (DELIVERY_MEDIA_NAMES_.has(String(r.channel||'').trim())?String(r.channel).trim():'ロケットナウ'), Number(r.orders||0), Number(r.orders||0), Number(r.net_sales||0)]).filter(x=>x[0]));
           if(dsh.length>1){ ingestDeliveryMedia(dsh); } D.kdDeliveryOk_=true; mark('delivery');
         }
       }catch(e){ D.diag['delivery']='kd例外: '+(e&&e.message||e); } })
