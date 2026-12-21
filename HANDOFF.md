@@ -153,6 +153,11 @@ Browser toolの`screenshot`は`window.scrollTo`を反映しないことがあり
 
 ## 5. 作業ログ
 
+### 2026-12-21 デリバリー（ロケットナウ・Uber Eats）をスプレッドシート付きGAS・BigQuery 抜きにした（`app.js` v346・`delivery-analysis.js` v6）
+- 社長指示「スプレッドシートを使わない」。デリバリーの注文は Supabase `delivery_orders` に直接保存（ns-daily-import）。日別は keiei-kd-refresh が `delivery_daily_agg` で集計→`kd_delivery_daily`。
+- `app.js` の `fetchDeliveryMedia_`（GAS `bqGetDelivery` 呼び）→ kd（`dashSummaryPaged_('delivery_daily')`）読みに変更。`delivery-analysis.js` の注文明細（GAS `bqGetDeliveryOrders`）→ 経営API kind=`delivery_orders`（ビュー `delivery_orders_v`）に変更。
+- GAS `bqGetDelivery`／`bqGetDeliveryOrders`／`bqLoadDeliveryOrders` はこのリポジトリの Code.gs に残っているが、もう呼ばれない（消すかは別途）。**GAS a7ph の貼り替えは不要**（Uber Eats も Supabase 直接のため）。
+
 ### 2026-12-19 Uber Eats をデリバリーの媒体として扱えるように（`app.js` v344・GAS a7ph・貼り替え待ち）
 - 背景: Uber Eats の日次売上を取り込む準備。これまでデリバリー取得は「全部ロケットナウ」前提で、Uber Eats の行を入れると①ロケットナウに合算される ②「確定行がある店舗×月は速報を使わない」規則でUber側が消える、状態だった。
 - GAS（`gas/Code.gs`・ping ver=a7ph）: `bqGetDelivery` を媒体(channel)別に集計し媒体名を返す（rocketnow→ロケットナウ／ubereats→Uber Eats）。確定行の規則を channel ごとに（`bqGetDelivery`・`bqGetDeliveryOrders` の2か所）。キャッシュキーを更新。**貼り替えるまでは今の挙動（ロケットナウのみ）のまま。Uber Eats の行を BigQuery に入れるのは貼り替えの後**。

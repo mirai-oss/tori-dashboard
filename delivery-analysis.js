@@ -1,10 +1,10 @@
 /* デリバリー分析（2026-10-06追加。明細分析の「営業区分：デリバリー」として表示）
- * ロケットナウ等のデリバリー注文明細（BQ sales.stg_delivery_order）を、
+ * ロケットナウ・Uber Eats等のデリバリー注文明細（Supabase delivery_orders）を、
  *   ・時間帯別の注文数／売上
  *   ・曜日×時間帯のヒートマップ
  *   ・時間帯区分（ランチ／午後／ディナー／夜）ごとの人気商品
  *   ・商品別の数量・推定売上・時間帯別の内訳
- * で見るためのタブ。データはGAS bqGetDeliveryOrders（読み取り専用・店舗スコープ制限つき）から取得し、
+ * で見るためのタブ。データはポータルの経営API（kind='delivery_orders'・読み取り専用・店舗スコープ制限つき）から取得し、
  * 商品の分解・集計はすべてこのファイル内（ブラウザ側）で行う。
  *
  * 【データ上の制約（重要）】
@@ -107,9 +107,13 @@
     if (st.loading || (st.loaded && !force)) return;
     if (!S.auth || !S.auth.token) return;
     st.loading = true; st.err = '';
-    api({ action: 'bqGetDeliveryOrders', token: S.auth.token }, 60000).then((d) => {
-      if (d && d.ok && d.sheets && d.sheets.deliveryOrders) { st.rows = d.sheets.deliveryOrders; st.loaded = true; st.at = Date.now(); }
-      else st.err = (d && d.error) || '取得に失敗しました（GASの更新が未反映の可能性があります）';
+    // 2026-12-21: スプレッドシート付きGAS(bqGetDeliveryOrders)をやめ、Supabase（delivery_orders_v・ポータルの経営API kind='delivery_orders'）から読む。
+    //   返りの形はこれまでと同じ7列 [店舗名, 日時, 取引タイプ, 注文番号, 注文内容, 売上, 媒体]。店舗の絞り込みはAPI側で効く。
+    dashSummaryPaged_('delivery_orders', 24).then((rows) => {
+      if (rows) {
+        st.rows = rows.map((r) => [storeNameById_(r.store_id) || '', String(r.txn_at || '').replace('T', ' ').slice(0, 19), String(r.txn_type || ''), String(r.order_no || ''), String(r.items_text == null ? '' : r.items_text), Number(r.sales || 0), String(r.channel || '')]).filter((r) => r[0]);
+        st.loaded = true; st.at = Date.now();
+      } else st.err = '取得に失敗しました（ログイン切れ・通信エラーの可能性。↻更新をお試しください）';
     }).catch((e) => { st.err = String((e && e.message) || e); }).finally(() => { st.loading = false; if (S.tab === 'detail' && S.dSegment === 'delivery' && !targetModalOpen_()) render(); });
   }
 

@@ -3152,8 +3152,12 @@ function ensureMediaMonths_(){
 async function fetchDeliveryMedia_(){
   if(!S.auth||!S.auth.token) return;
   try{
-    const d=await api({ action:'bqGetDelivery', token:S.auth.token, months:monthsWindow() });
-    if(d&&d.ok&&d.sheets&&d.sheets.delivery){ ingestDeliveryMedia(d.sheets.delivery); if(!targetModalOpen_()) render(); }
+    // 2026-12-21: スプレッドシート付きGAS(bqGetDelivery)をやめ、kd_delivery_daily（Supabase）から読む（上のkd経路と同じ変換）
+    const dv=await dashSummaryPaged_('delivery_daily',24);
+    if(dv){
+      const dsh=[['店舗名','営業日','媒体名','客数','客組数','純売上']].concat(dv.map(r=>[storeNameById_(r.store_id)||'', String(r.biz_date||'').slice(0,10).replace(/-/g,'/'), (DELIVERY_MEDIA_NAMES_.has(String(r.channel||'').trim())?String(r.channel).trim():'ロケットナウ'), Number(r.orders||0), Number(r.orders||0), Number(r.net_sales||0)]).filter(x=>x[0]));
+      if(dsh.length>1){ ingestDeliveryMedia(dsh); D.kdDeliveryOk_=true; if(!targetModalOpen_()) render(); }
+    }
   }catch(e){ /* 失敗しても既存の媒体別表示は壊さない（デリバリー分が出ないだけ） */ }
 }
 // BQ取得が失敗した時、自動でシート経路へ切替えて再取得する（実装指示書_ダッシュボード高速化タスク3・
