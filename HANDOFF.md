@@ -153,6 +153,10 @@ Browser toolの`screenshot`は`window.scrollTo`を反映しないことがあり
 
 ## 5. 作業ログ
 
+### 2026-12-21 「暫定（Uber Eats未連携）」の表記を削除（`app.js` v347・社長指示）
+- Uber Eats の取込を始めたので、`loadUnlinkedDelivery_` の対象から ubereats を外した（FL合計カード・FL内訳・店舗別表の「※暫定」が消える）。他の未連携チャネルが増えたときは従来どおり出る。
+- 取り込めている Uber Eats は本店の分だけ。ほかの店が Uber Eats を始めた（別アカウントで使っている）場合は ns-daily-import `lib/ubereats.js` の STORES に追加が必要。
+
 ### 2026-12-21 デリバリー（ロケットナウ・Uber Eats）をスプレッドシート付きGAS・BigQuery 抜きにした（`app.js` v346・`delivery-analysis.js` v6）
 - 社長指示「スプレッドシートを使わない」。デリバリーの注文は Supabase `delivery_orders` に直接保存（ns-daily-import）。日別は keiei-kd-refresh が `delivery_daily_agg` で集計→`kd_delivery_daily`。
 - `app.js` の `fetchDeliveryMedia_`（GAS `bqGetDelivery` 呼び）→ kd（`dashSummaryPaged_('delivery_daily')`）読みに変更。`delivery-analysis.js` の注文明細（GAS `bqGetDeliveryOrders`）→ 経営API kind=`delivery_orders`（ビュー `delivery_orders_v`）に変更。
