@@ -114,6 +114,8 @@ function handle(p) {
 
     // ここから先はログイン必須
     var session = requireSession(p);
+    // 2026-12-23: 削除・診断・PL再反映は社長・本部だけ
+    if (['cleanupDepositDuplicates', 'diagDepositDupScan', 'diagDailyRange', 'diagDepositsPerf', 'refreshSpotPl'].indexOf(action) >= 0 && !isAdmin(session)) return out({ ok: false, error: 'この操作は社長・本部のみです' });
     if (action === 'version')  return out({ ok: true, version: dataVersion() }); // 軽量：変更検知用の署名だけ返す
     if (action === 'data')     return out(getData(p, session));
     if (action === 'depositCarry') return out(depositCarry(p, session)); // 入金の繰越（開始残高）だけ全期間で計算
@@ -1322,6 +1324,9 @@ function getData(p, session) {
   var bq = bqDetailSheets_(only, except);
   for (var bk in bq) sheets[bk] = bq[bk];
 
+  // 2026-12-23: 担当店舗が「全店」でないアカウントには、担当店の分だけ返す
+  dataScopeFilter_(sheets, session);
+
   // version は重い Drive 呼び出しを含むので data では返さない（クライアントは version アクションで別途取得）
   return {
     ok: true,
@@ -1477,6 +1482,7 @@ function depositCarry(p, session) {
   for (var k in cashByStore) seen[k] = 1;
   for (var k2 in depByStore) seen[k2] = 1;
   for (var s in seen) rows.push([s, cashByStore[s] || 0, depByStore[s] || 0]);
+  rows = dataScopeCarry_(rows, session);  // 2026-12-23: 担当店だけのアカウントには担当店の行だけ
   return { ok: true, before: p.before, carry: rows };
 }
 
@@ -3207,10 +3213,11 @@ function bqGetPL(p, session) {
     if (restricted) {
       var allowNames = sessStores.split(/[,、]/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (allowNames.length) {
-        where = "WHERE (store_name IN ('" + allowNames.map(function (n) { return String(n).replace(/'/g, "''"); }).join("','") + "') OR store_name = '')";
+        // 2026-12-23: 担当店舗だけのアカウントには、店の指定がない全社共通の行を返さない
+        where = "WHERE store_name IN ('" + allowNames.map(function (n) { return String(n).replace(/'/g, "''"); }).join("','") + "')";
       }
     }
-    var ck = bqCacheKey_('pl', [bqCacheGen_('pl'), restricted && allowNames.length ? allowNames.slice().sort().join('.') : 'all']);
+    var ck = bqCacheKey_('pl', [bqCacheGen_('pl'), restricted && allowNames.length ? 'own.' + allowNames.slice().sort().join('.') : 'all']);
     var cached = bqCacheGet_(ck);
     if (cached) return cached;
     var sql = 'SELECT year_month, store_name, item, category, amount, memo, sub_item FROM `' + BQ_PROJECT + '.' + BQ_SALES_DATASET + '.stg_pl` ' + where + ' ORDER BY year_month';
@@ -3308,10 +3315,11 @@ function bqGetLoanPrincipal(p, session) {
     if (restricted) {
       allowNames = sessStores.split(/[,、]/).map(function (s) { return s.trim(); }).filter(Boolean);
       if (allowNames.length) {
-        where = "WHERE (store_name IN ('" + allowNames.map(function (n) { return String(n).replace(/'/g, "''"); }).join("','") + "') OR store_name = '')";
+        // 2026-12-23: 担当店舗だけのアカウントには、店の指定がない全社共通の行を返さない
+        where = "WHERE store_name IN ('" + allowNames.map(function (n) { return String(n).replace(/'/g, "''"); }).join("','") + "')";
       }
     }
-    var ck = bqCacheKey_('loan', [bqCacheGen_('loan'), restricted && allowNames.length ? allowNames.slice().sort().join('.') : 'all']);
+    var ck = bqCacheKey_('loan', [bqCacheGen_('loan'), restricted && allowNames.length ? 'own.' + allowNames.slice().sort().join('.') : 'all']);
     var cached = bqCacheGet_(ck);
     if (cached) return cached;
     var sql = 'SELECT year_month, store_name, corp_name, principal_amount, memo FROM `' +
