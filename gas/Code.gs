@@ -114,6 +114,9 @@ function handle(p) {
 
     // ここから先はログイン必須
     var session = requireSession(p);
+    // 2026-12-24: 社長・本部以外で担当店舗が空欄の人には、店のデータを返さない（実在しない店名を入れて絞る。知らない役職も絞る）
+    if (['社長', '本部'].indexOf(String(session.role || '').trim()) < 0 && !String(session.stores || '').split(/[,、]/).join('').trim()) session.stores = '（担当店舗なし）';
+    if (['社長', '本部', 'マネージャー', '店舗'].indexOf(String(session.role || '').trim()) < 0) return out(gaihanHandle_(action, p, session));
     // 2026-12-23: 削除・診断・PL再反映は社長・本部だけ
     if (['cleanupDepositDuplicates', 'diagDepositDupScan', 'diagDailyRange', 'diagDepositsPerf', 'refreshSpotPl'].indexOf(action) >= 0 && !isAdmin(session)) return out({ ok: false, error: 'この操作は社長・本部のみです' });
     if (action === 'version')  return out({ ok: true, version: dataVersion() }); // 軽量：変更検知用の署名だけ返す
@@ -7708,3 +7711,91 @@ function legacyDigest_(lines) {   // 行ごとの文字列を改行でつない�
   return bytes.map(function (b) { var h = (b < 0 ? b + 256 : b).toString(16); return h.length === 1 ? '0' + h : h; }).join('');
 }
 // ===== legacyDepositExport 終了 =====
+
+/* ===== v5（2026-12-24 担当A）セッションの読み直し・外販の受け口・新規アカウントの担当店舗 ===== */
+// ① 後ろにある方が使われる（JavaScriptの決まり）。毎回（60秒だけ控える）アカウントを読み直してから通す
+function requireSession(p) {
+  var token = String(p.token || '');
+  if (!token) throw new Error('unauthorized');
+  var sess = sessionGet(token);
+  if (!sess) throw new Error('unauthorized');
+  var now = sessionFresh_(sess);
+  if (!now) { sessionDel(token); throw new Error('unauthorized'); }
+  if (p.action === 'saveAccount' && isAdmin(now)) saveAccountStoresCheck_(p);
+  return now;
+}
+
+// アカウントの今の状態。null=もう使えない。読めないときは例外（画面はログアウトさせない）
+function sessionFresh_(sess) {
+  var id = String(sess.id || '');
+  var cache = CacheService.getScriptCache(), key = 'sfresh_' + id;
+  var hit = cache.get(key);
+  if (hit) return JSON.parse(hit).s;
+  var fresh;
+  try { fresh = id.indexOf('portal:') === 0 ? sessionFreshPortal_(id.slice(7)) : sessionFreshAccount_(id); }
+  catch (e) { throw new Error('session_check_failed'); }
+  cache.put(key, JSON.stringify({ s: fresh }), 60);
+  return fresh;
+}
+function sessionFreshAccount_(id) {
+  var rows = accountRows();
+  for (var i = 0; i < rows.length; i++) {
+    var a = rows[i];
+    if (a.id === id) return !a.active ? null : { id: a.id, name: a.name, role: a.role, stores: a.stores, tabs: a.tabs, perms: a.perms, position: a.position, media: a.media };
+  }
+  return null;
+}
+function sessionFreshPortal_(uid) {
+  var u = acctRest_('get', 'users?select=name,role,is_active&id=eq.' + encodeURIComponent(uid))[0];
+  if (!u || u.is_active === false) return null;
+  var portalRole = String(u.role || '').trim(), role = PORTAL_ROLE_MAP_[portalRole];
+  if (!role) return null;
+  var stores = '全店';
+  if (!PORTAL_ROLE_ALL_STORES_[portalRole]) {
+    stores = acctRest_('get', 'user_stores?select=stores(name)&user_id=eq.' + encodeURIComponent(uid))
+      .map(function (r) { return r.stores && r.stores.name; }).filter(Boolean).join('、');
+    if (!stores) return null;
+  }
+  return { id: 'portal:' + uid, name: u.name || '', role: role, stores: stores, tabs: '', perms: '', position: '', media: '' };
+}
+
+// ② 新しく作るアカウントは、社長・本部以外は担当店舗が必須（空でも全店にしない）
+function saveAccountStoresCheck_(p) {
+  var role = String(p.role || '店舗');
+  if (role === '社長' || role === '本部') return;
+  if (String(p.stores || '').split(/[,、]/).join('').trim()) return;
+  var id = String(p.accountId || '').trim();
+  if (accountRows().some(function (a) { return a.id === id && String(a.stores || '').trim(); })) return;   // 既存は今の担当店舗が残る
+  throw new Error('担当店舗を1つ以上選んでください');
+}
+
+// ③ 社長・本部・マネージャー・店舗のどれでもない人（外販など）は、許した読み出しだけ。行は担当媒体だけ
+function gaihanHandle_(action, p, session) {
+  if (action === 'version') return { ok: true, version: dataVersion() };
+  if (action === 'data') return gaihanData_(getData(p, session), session);
+  if (action === 'bqGetMedia') return gaihanData_(bqGetMedia(p, session), session);
+  if (action === 'dataFreshness') { var f = dataFreshness(p, session); return { ok: f.ok, syncedAt: f.syncedAt, syncedOk: f.syncedOk }; }
+  if (action === 'bootstrap') {
+    var b = bootstrapDashboard_(p, session), res = { ok: true, version: b.version };
+    if (b.data) res.data = gaihanData_(b.data, session);
+    if (b.media) res.media = gaihanData_(b.media, session);
+    return res;
+  }
+  return { ok: false, error: '権限がありません' };
+}
+// 返すのは媒体の行だけ（ほかのシート・店舗マスタ・税率は返さない）
+function gaihanData_(r, session) {
+  if (!r || !r.ok) return { ok: false, error: (r && r.error) || '読み込めませんでした' };
+  var norm = function (v) { return String(v || '').trim().toLowerCase(); };
+  var allow = {};
+  String(session.media || '').split(/[,、]/).map(norm).filter(Boolean).forEach(function (m) { allow[m] = true; });
+  var rows = (r.sheets && r.sheets.media) || [], out = [];
+  for (var h = 0; h < Math.min(rows.length, 10); h++) {
+    var head = rows[h].map(function (c) { return String(c).trim(); });
+    var col = head.indexOf('媒体名') >= 0 ? head.indexOf('媒体名') : head.indexOf('媒体');
+    if (col < 0) continue;
+    out = [rows[h]].concat(rows.slice(h + 1).filter(function (x) { return allow[norm(x[col])]; }));
+    break;
+  }
+  return { ok: true, updated: r.updated, account: session, sheets: { media: out } };
+}
