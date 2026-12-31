@@ -4277,6 +4277,10 @@ function monthLanding(scopeSet, selName, y, m){
   const F=landingFactors(stores);
   // 指定年の m月 d日（前年の月末が短い場合は末日にクランプ）の1日分
   const dv=(yr,d)=>{ const lm=new Date(yr,m+1,0).getDate(), dd=Math.min(d,lm); return stat(setArg,dayMs(new Date(yr,m,dd)),dayMs(new Date(yr,m,dd)),selName); };
+  // 休業登録の日は、その店を0円で数え、前年との比較からも外す（過ぎた日に売上があれば営業扱い）
+  const closedOn=(d,elapsed)=>{ const t=dayMs(new Date(y,m,d)); return stores.filter(s=>closureFor_(s,t)&&(!elapsed||stat(null,t,t,s).sales===0)); };
+  const openSet=(cl)=>new Set(stores.filter(s=>!cl.includes(s)));
+  const dvOpen=(yr,d,cl)=>{ if(!cl.length) return dv(yr,d); if(cl.length>=stores.length) return {sales:0,guests:0}; const lm=new Date(yr,m+1,0).getDate(), t=dayMs(new Date(yr,m,Math.min(d,lm))); return stat(openSet(cl),t,t,null); };
   // 今年m月d日 と 前年同日 の条件差 → 補正係数。f=前年比の補正、fT=今年側の条件のみ（フォールバック用）
   const dayAdj=(d)=>{
     const dt=new Date(y,m,d), lm=new Date(y-1,m+1,0).getDate(), dtL=new Date(y-1,m,Math.min(d,lm));
@@ -4297,31 +4301,42 @@ function monthLanding(scopeSet, selName, y, m){
   // 今年 MTD（＋フォールバック用の同曜日集計）
   let mtdSales=0,mtdGuests=0,mtdCost=0,mtdLabor=0;
   const wdSum=[0,0,0,0,0,0,0],wdCnt=[0,0,0,0,0,0,0],wdSumG=[0,0,0,0,0,0,0]; let weSum=0,weCnt=0;
+  let openDays=0;
   for(let d=1; d<=cutoffDay; d++){
     const dt=new Date(y,m,d), c=dv(y,d), wd=dt.getDay();
     mtdSales+=c.sales; mtdGuests+=c.guests; mtdCost+=c.cost; mtdLabor+=c.labor;
+    if(closedOn(d,true).length>=stores.length) continue;   // 全部休業の日は平均に入れない
+    openDays++;
     wdSum[wd]+=c.sales; wdCnt[wd]++; wdSumG[wd]+=c.guests;
     if(wd===0||wd===6||isJpHoliday(dt)){ weSum+=c.sales; weCnt++; }
   }
   // 前年 同月：経過分は補正込みの分母(lyMtdAdj)も作り、残り分は日別の補正材料を保持
-  let lyMtd=0,lyMtdG=0,lyRem=0,lyRemG=0,lyMtdAdj=0,lyMtdAdjG=0;
+  // lyMtd/lyRem=前年の実績そのもの（前年満月の表示用）。lyCmp/lyRemOpen=今年営業する分だけ（予測用）
+  let lyMtd=0,lyRem=0,lyCmp=0,lyCmpG=0,lyRemOpen=0,lyMtdAdj=0,lyMtdAdjG=0,closedRem=0,openRem=0;
   const remInfo=[];
   for(let d=1; d<=ld; d++){
-    const c=dv(y-1,d);
-    if(d<=cutoffDay){ const A=dayAdj(d); lyMtd+=c.sales; lyMtdG+=c.guests; lyMtdAdj+=c.sales*A.f; lyMtdAdjG+=c.guests*A.f; }
-    else { lyRem+=c.sales; lyRemG+=c.guests; remInfo.push({c,A:dayAdj(d)}); }
+    const full=dv(y-1,d), elapsed=d<=cutoffDay, cl=closedOn(d,elapsed), c=dvOpen(y-1,d,cl);
+    if(elapsed){ const A=dayAdj(d); lyMtd+=full.sales; lyCmp+=c.sales; lyCmpG+=c.guests; lyMtdAdj+=c.sales*A.f; lyMtdAdjG+=c.guests*A.f; }
+    else {
+      lyRem+=full.sales; lyRemOpen+=c.sales;
+      if(cl.length) closedRem++;
+      if(cl.length<stores.length){ openRem++; remInfo.push({c,A:dayAdj(d)}); }
+    }
   }
   const remDays=ld-cutoffDay;
   let remSales=0, remGuests=0, method='done', adj=null;
   if(remDays>0){
-    if(lyMtd>0 && lyRem>0){
+    const noOpenYet=cutoffDay>0&&openDays===0;   // 経過した日が全部休業 → 勢いは測れないので前年どおり
+    if(!openRem){
+      method='closed';
+    } else if(lyRemOpen>0 && (lyCmp>0||noOpenYet)){
       // ★前年実績ベース × 今年の勢い（補正済み前年同期比）。残りは前年の週別の形＋日別補正で予測。
-      const R=lyMtdAdj>0?mtdSales/lyMtdAdj:mtdSales/lyMtd;
-      const Rg=lyMtdAdjG>0?mtdGuests/lyMtdAdjG:(lyMtdG>0?mtdGuests/lyMtdG:R);
+      const R=noOpenYet?1:(lyMtdAdj>0?mtdSales/lyMtdAdj:mtdSales/lyCmp);
+      const Rg=noOpenYet?1:(lyMtdAdjG>0?mtdGuests/lyMtdAdjG:(lyCmpG>0?mtdGuests/lyCmpG:R));
       let plain=0,nRain=0,nBad=0,nEv=0;
       for(const x of remInfo){
         remSales+=x.c.sales*x.A.f*R; remGuests+=x.c.guests*x.A.f*Rg;
-        plain+=x.c.sales*(mtdSales/lyMtd);           // 従来方式（無補正）との比較用
+        plain+=x.c.sales*(noOpenYet?1:mtdSales/lyCmp); // 従来方式（無補正）との比較用
         if(x.A.cT==='bad') nBad++; else if(x.A.cT==='rain'||x.A.cT==='lrain') nRain++;
         if(x.A.eT) nEv++;
       }
@@ -4329,13 +4344,16 @@ function monthLanding(scopeSet, selName, y, m){
       adj={ pct:plain>0?(remSales/plain-1)*100:0, nRain,nBad,nEv, wx:F.wx, ev:F.ev, n:F.n };
     } else {
       // フォールバック：前年データが不足 → 同曜日平均で積み上げ（今年側の天気予報・イベントのみ補正）
-      const overall=cutoffDay>0?mtdSales/cutoffDay:0, overallG=cutoffDay>0?mtdGuests/cutoffDay:0;
+      const overall=openDays>0?mtdSales/openDays:0, overallG=openDays>0?mtdGuests/openDays:0;
       const wdAvg=(wd)=>wdCnt[wd]>0?wdSum[wd]/wdCnt[wd]:overall, wdAvgG=(wd)=>wdCnt[wd]>0?wdSumG[wd]/wdCnt[wd]:overallG;
       const weAvg=weCnt>0?weSum/weCnt:overall;
       let nRain=0,nBad=0,nEv=0;
       for(let d=cutoffDay+1; d<=ld; d++){
+        const cl=closedOn(d,false); if(cl.length>=stores.length) continue;
         const dt=new Date(y,m,d), wd=dt.getDay(), A=dayAdj(d);
-        remSales+=((isJpHoliday(dt)&&wd>=1&&wd<=5)?weAvg:wdAvg(wd))*A.fT; remGuests+=wdAvgG(wd)*A.fT;
+        // 一部の店だけ休業の日は、営業する店の今月の売上の割合だけ数える
+        const share=!cl.length?1:(mtdSales>0?stat(openSet(cl),dayMs(new Date(y,m,1)),dayMs(new Date(y,m,cutoffDay)),null).sales/mtdSales:0);
+        remSales+=((isJpHoliday(dt)&&wd>=1&&wd<=5)?weAvg:wdAvg(wd))*A.fT*share; remGuests+=wdAvgG(wd)*A.fT*share;
         if(A.cT==='bad') nBad++; else if(A.cT==='rain'||A.cT==='lrain') nRain++;
         if(A.eT) nEv++;
       }
@@ -4347,7 +4365,7 @@ function monthLanding(scopeSet, selName, y, m){
   const flRate=(()=>{ const fsL=flSalesOf_(mtdSales,flDvGross_(setArg,dayMs(new Date(y,m,1)),dayMs(new Date(y,m,cutoffDay||1)),selName)); const exM=plAgg(selName?new Set([selName]):setArg,selName?true:null,dayMs(new Date(y,m,1)),dayMs(new Date(y,m,cutoffDay||1)),D.adPlExclude).catTotal.F; return fsL>0?(mtdCost+exM+mtdLabor)/fsL:0; })();   // TK-252: FL計算用売上基準
   const lyFull=lyMtd+lyRem;                       // 前年満月
   const pmFull=stat(setArg,dayMs(new Date(y,m-1,1)),dayMs(new Date(y,m,0)),selName).sales;
-  return { ld,lastDay:cutoffDay,remDays, mtdSales,mtdGuests, remSales, fSales,fGuests, flRate, lyFull,pmFull, method, adj, yoyR: lyMtd>0?mtdSales/lyMtd:null };
+  return { ld,lastDay:cutoffDay,remDays, mtdSales,mtdGuests, remSales, fSales,fGuests, flRate, lyFull,pmFull, method, adj, closedRem, yoyR: lyCmp>0?mtdSales/lyCmp:null };
 }
 function landingPanel(r,scopeSet,selName,sc){
   const y=r.s.getFullYear(), m=r.s.getMonth();
@@ -4365,9 +4383,11 @@ function landingPanel(r,scopeSet,selName,sc){
   const fSpend=L.fGuests>0?L.fSales/L.fGuests:0;
   const prog=L.fSales>0?(L.mtdSales/L.fSales*100):0;
   const remNote = done ? '確定（月末まで実績）'
+    : L.method==='closed' ? '残'+L.remDays+'日は休業（0円）'
     : (L.method==='yoy' ? '残'+L.remDays+'日を前年実績×勢い＋天気・イベント補正で予測'
                         : '残'+L.remDays+'日を同曜日平均＋天気・イベント補正で予測（前年データ不足）');
   const methodLine = done ? '月末まで実績'
+    : L.method==='closed' ? '残りの日は休業のため0円で計算'
     : (L.method==='yoy' ? `残りは前年同月の実績（週別の形）×今年の勢い（前年同期比 ${(L.yoyR*100).toFixed(0)}%）を、曜日・天気予報・イベントで日別補正して予測`
                         : '前年データが不足のため同曜日平均＋天気予報・イベント補正で予測');
   // 補正の内訳行（係数は過去約400日の実績から推定）
@@ -4378,6 +4398,7 @@ function landingPanel(r,scopeSet,selName,sc){
     if(A.nRain) parts.push('雨予報'+A.nRain+'日');
     if(A.nBad) parts.push('荒天予報'+A.nBad+'日');
     if(A.nEv) parts.push('イベント'+A.nEv+'日');
+    if(L.closedRem) parts.push('休業'+L.closedRem+'日（休業の店は0円）');
     const net=(A.pct>=0?'+':'▲')+Math.abs(A.pct).toFixed(1)+'%';
     adjLine=`<div class="sub" style="margin-top:2px">補正係数（過去実績から推定）: 小雨×${A.wx.lrain.toFixed(2)}・雨×${A.wx.rain.toFixed(2)}・荒天×${A.wx.bad.toFixed(2)}`
       +(A.n.ev>0?`・イベント×${A.ev.toFixed(2)}`:'')
