@@ -447,7 +447,7 @@ function slackBlocks(v, imageUrl) {
   let url = null;
   if (!args['no-upload']) {
     const up = await api({ action: 'upload', date: v.date, store_key: key, png_base64: fs.readFileSync(pngPath).toString('base64'), vm: raw });   // vm=配信時スナップショット（過去日報を当時の基準で再現。TK-252）
-    url = up.url; log('Storage:', up.path, '→', url);
+    url = up.url; log('Storage:', up.path);
   }
   if (!args['no-send']) {
     if (!url) throw new Error('--no-upload のときは送信できません');
@@ -469,5 +469,6 @@ function slackBlocks(v, imageUrl) {
     }
     log(`✓ Slack ${channel} / ${j.status} / notification_id=${j.notification_id}`);
   }
-  console.log(JSON.stringify({ ok: true, store: v.store_name, date: v.date, image_url: url, alerts: alertList(v).shown.map((a) => a.t) }));
+  // ログは件数だけ
+  console.log(JSON.stringify({ ok: true, store: v.store_name, date: v.date, alerts: alertList(v).shown.length }));
 })().catch((e) => { console.error('[daily-report-card] 失敗:', e.message || e); process.exit(1); });

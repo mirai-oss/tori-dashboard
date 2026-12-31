@@ -55,7 +55,7 @@ jobs:
             --data-urlencode "token=$BQ_LOAD_TOKEN" \
             --data-urlencode "kind=daily" \
             --data-urlencode "date=${{ steps.date.outputs.target }}")
-          echo "$RES"
+          # ログは件数だけ
           OK=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).ok)}catch(e){console.log('false')}})")
           if [ "$OK" != "true" ]; then
             echo "::warning::reportDataBQ取得に失敗（判定不能のため異常とはみなさない）"
@@ -63,6 +63,7 @@ jobs:
             exit 0
           fi
           ROWS=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log((JSON.parse(d).rows||[]).length)}catch(e){console.log(0)}})")
+          echo "売上の行数: $ROWS"
           if [ "$ROWS" -eq "0" ]; then
             echo "missing=true" >> "$GITHUB_OUTPUT"
           else
@@ -80,7 +81,6 @@ jobs:
             exit 0
           fi
           RES=$(curl -s "https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/attendance-freshness-check?token=$BQ_LOAD_TOKEN&date=${{ steps.date.outputs.target }}")
-          echo "$RES"
           OK=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).ok)}catch(e){console.log('false')}})")
           if [ "$OK" != "true" ]; then
             echo "::warning::attendance-freshness-check取得に失敗（判定不能のため異常とはみなさない）"
@@ -88,6 +88,7 @@ jobs:
             exit 0
           fi
           HAS=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).hasData)}catch(e){console.log('true')}})")
+          echo "勤怠のデータあり: $HAS"
           if [ "$HAS" != "true" ]; then
             echo "missing=true" >> "$GITHUB_OUTPUT"
           else
@@ -109,7 +110,6 @@ jobs:
             exit 0
           fi
           RES=$(curl -s "https://uuvsxzhpxtghojoubjcc.supabase.co/functions/v1/kd-unresolved-check?token=$BQ_LOAD_TOKEN")
-          echo "$RES"
           OK=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).ok)}catch(e){console.log('false')}})")
           if [ "$OK" != "true" ]; then
             echo "::warning::kd-unresolved-check取得に失敗（判定不能のため異常とはみなさない）"
@@ -117,6 +117,7 @@ jobs:
             exit 0
           fi
           COUNT=$(echo "$RES" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{console.log(JSON.parse(d).openCount||0)}catch(e){console.log(0)}})")
+          echo "未解決の店舗名: $COUNT 件"
           echo "count=$COUNT" >> "$GITHUB_OUTPUT"
 
       # 2026-11-11（ユーザー決定「正常の報告は出さない」）: 売上・勤怠の取込が欠けているときだけ送る。

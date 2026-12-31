@@ -49,7 +49,7 @@ jobs:
             for attempt in 1 2 3 4 5; do
               body=$(curl -sL "$url") || body=""
               if echo "$body" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{try{JSON.parse(d);process.exit(0)}catch(e){process.exit(1)}});" 2>/dev/null; then
-                echo "$body" | node -e "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.stringify(JSON.parse(d),null,2)));"
+                echo "$body" | node -e 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>{const j=JSON.parse(d);const n=Object.entries(j).filter(([k,v])=>Array.isArray(v)&&/^[A-Za-z_]+$/.test(k)).map(([k,v])=>k+"="+v.length+"件");console.log(["ok="+j.ok,...n,j.error?"error=あり（中身はログに出しません）":""].join(" ").trim())})'
                 return 0
               fi
               echo "::warning::${ym}: 有効なJSONが返りませんでした(試行${attempt}/5)。$([ $attempt -lt 5 ] && echo 'リトライします' || echo '諦めます')"

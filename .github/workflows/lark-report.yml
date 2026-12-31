@@ -169,7 +169,6 @@ jobs:
           KEY='sb_publishable_MrwPJAx_Ws_fdRutprKCiQ_dg3wCiTr'
           URL="https://uuvsxzhpxtghojoubjcc.supabase.co/rest/v1/report_channel_matrix_v?select=*&report_kinds=cs.%7B${REPORT_KIND}%7D"
           RES=$(curl -sf "$URL" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
-          echo "取得: $RES"
           MATRIX=$(node -e '
             const rows = JSON.parse(process.argv[1]);
             const include = rows.map(r => ({
@@ -180,6 +179,7 @@ jobs:
             }));
             console.log(JSON.stringify({ include }));
           ' "$RES")
+          echo "配信の設定: $(node -e 'console.log(JSON.parse(process.argv[1]).include.length)' "$MATRIX") 件"
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
       - name: 古い日報画像を削除（Storage daily-report、既定 400 日より前の日付フォルダ）
         if: env.REPORT_KIND == 'daily'
